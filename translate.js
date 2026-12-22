@@ -125,7 +125,7 @@ async function planTranslation(item, requested, target, cloud, signal) {
       blocks.push({from,original:group.text})
       continue
     }
-    const technical = item.paper || (typeof terms !== "undefined" && Object.hasOwn(terms,group.text.toLowerCase())) || /\b(?:vulnerabilit(?:y|ies)|attack(?:er)?s?|threat model|security|fail[- ](?:open|closed)|taint|access control|use-after-free|precision and recall)\b/i.test(group.text)
+    const technical = item.paper || (typeof terms !== 'undefined' && Object.hasOwn(terms,group.text.toLowerCase())) || /\b(?:vulnerabilit(?:y|ies)|attack(?:er)?s?|threat model|security|fail[- ](?:open|closed)|taint|access control|use-after-free|precision and recall)\b/i.test(group.text)
     const pieces = reviewed?.lookup && from==='en' && target==='zh'
       ? group.text.split(/\n\s*\n/).flatMap(para=>alignReviewed(para,reviewed.lookup))
       : [{original:group.text}]

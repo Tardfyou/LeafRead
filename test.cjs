@@ -233,3 +233,176 @@ test('本机校订不会影响云端、其他语言或清除后的翻译',async(
   saved=undefined
   assert.equal((await query('zh',false)).blocks[0].corrected,undefined)
 })
+
+test('数字表格与嵌入字形不应压过英语正文',async()=>{
+  const noise='X-272-147 1,999 99.4% \u0000\u0001 '.repeat(220)
+  const paper='The test covers all of the items that we use in our experiment. The results are consistent with earlier work.'
+  assert.equal((await identify(noise+paper,{paper:true})).code,'en')
+  assert.equal(cleanPDF('word\u0000\u0003\u0007another\nline'),'word another line')
+})
+test('英文引用不覆盖非拉丁文论文的语言',async()=>{
+  const mixed='この研究はデータの品質を測定する方法を紹介します。'.repeat(8)+' We compare all the results of this study with a baseline.'
+  assert.equal((await identify(mixed,{paper:true})).code,'ja')
+  assert.equal((await identify('这是对其中一个问题的说明。'.repeat(8)+' We present the results of the work.',{paper:true})).code,'zh')
+})
+test('全大写论文章节与拆散的小型大写字母',async()=>{
+  assert.equal(await parts(cleanPDF('III. I NTRODUCTION'))[0].translate(echo),'III. 引言')
+  assert.equal(cleanPDF('A NETWORK DEVICE'), 'A NETWORK DEVICE')
+})
+test('访谈转录稿与学业成绩单分开处理',async()=>{
+  const engine={translate:async()=> '研究者查看了成绩单。'}
+  assert.match(await parts('The researchers reviewed the transcripts of qualitative interviews.')[0].translate(engine),/转录稿/)
+  assert.match(await parts('The researchers requested the students’ academic transcripts for a qualitative study.')[0].translate(engine),/成绩单/)
+})
+test('区分同形词的技术语义和日常语义',async()=>{
+  const run=(en,zh)=>parts(en)[0].translate({translate:async()=>zh})
+  assert.match(await run('The study measures the crystal lattice in the sample.','实验测定了样品的晶格。'),/晶格/)
+  assert.match(await run('The signal has a short duty cycle.','信号的占空比很小。'),/占空比/)
+  assert.match(await run('The study examines the importance of resolution for a digital display.','研究考察了显示器分辨率的重要性。'),/分辨率/)
+  assert.match(await run('The study uses sensor data to track the movement of audio headsets.','研究考虑了音频耳机。'),/耳机/)
+  assert.match(await run('The sample includes families with children.','样品中包括有孩子的家庭。'),/家庭/)
+})
+test('引用、百分比或标识符丢失时退回受保护的翻译',async()=>{
+  const s='The classifier reports a success rate of 41.2% for ClientProbe [8, 19].'
+  let calls=0
+  const out=await parts(s)[0].translate({translate:async t=>{
+    calls++
+    return calls===1?'分类器报告成功率。':t.replace('reports','报告')
+  }})
+  assert.ok(calls>=2)
+  assert.ok(out.includes('41.2%')&&out.includes('ClientProbe')&&out.includes('[8, 19]'))
+})
+test('技术名称按原文还原大小写',async()=>{
+  const out=await parts('Use NodeBox and SimpleXML together to parse the document.')[0].translate({translate:async t=>t.includes('[100')?t:'使用 Nodebox 和 Simplexml 一起解析文档。'})
+  assert.ok(out.includes('NodeBox') && out.includes('SimpleXML'))
+})
+test('连续缺失的表格单元格不会吞掉行尾',async()=>{
+  const out=await parts('Settings N/A Login events N/A Device alerts')[0].translate(echo)
+  assert.equal(out,'Settings | N/A | Login events | N/A | Device alerts')
+})
+test('不会重复替换嵌套数字标记，完整保留研究问题标签',async()=>{
+  const out=await parts('⟨Q7⟩ What changed in 21.8% of requests [3]?')[0].translate(echo)
+  assert.equal(out,'⟨Q7⟩ What changed in 21.8% of requests [3]?')
+})
+test('只修改对应语境下的数字区间校验，不混淆负号和负数',()=>{
+  assert.deepEqual(review('Pages 18–25.','第 18-25 页。'),[])
+  assert.deepEqual(review('The gain is -2.3%.','增益为2.3%。'),['数字或百分比'])
+})
+test('过短的异常输出明确提示对照复核',()=>{
+  assert.ok(review('The method evaluates a range of programs from a diverse group of projects with many contributors.','评估。').includes('可能漏译的内容'))
+})
+
+
+test('度量单位换算与数量级混淆分开检查',()=>{
+  assert.deepEqual(review('2.36 billion records.','23.6 亿条记录。'),[])
+  assert.deepEqual(review('1.5 million samples.','150 万个样本。'),[])
+  assert.ok(review('1.5 billion samples.','150 万个样本。').includes('数字或百分比'))
+})
+test('保护函数、版本号和仅后缀不同的数据集名',async()=>{
+  const engine={translate:async t=>t.replace('Compare','比较').replace('on','在').replaceAll('Probe502','Probe50').replaceAll('TraceAPI','Traceapi').replace('Windows 8','Windows 8 个')}
+  const s='Compare the results of call_next() on Windows 8 for TraceAPI, Probe50 and Probe502.'
+  const [b]=parts(s)
+  assert.equal(b.original,s)
+  const result=await b.translate(engine)
+  assert.match(result,/TraceAPI/)
+  assert.ok(result.includes('Probe502'))
+  assert.ok(result.includes('Windows 8')&&!result.includes('Windows 8 个'))
+  assert.match(result,/call_next\(\)/)
+})
+test('相同单词只在对应技术语境下改变译法',async()=>{
+  const run=(en,zh)=>parts(en)[0].translate({translate:async()=>zh})
+  assert.match(await run('We measured the latency of DNS resolution across organizations.','我们测量了 DNS 分辨率的延迟。'),/解析/)
+  assert.match(await run('The packet order differed between the servers.','两台服务器的订单不同。'),/顺序/)
+  assert.match(await run('The customer confirmed an order on our server.','客户在服务器上确认了订单。'),/订单/)
+  assert.match(await run('In our classifier the true positive rate is high.','分类器具有很高的真正的阳性率。'),/真阳性率/)
+})
+test('表格内连续数字与重复分类标签都保留',async()=>{
+  const source='Phase 100 200 300 400 500 600 700 Latency low low enabled enabled disabled'
+  const [b]=parts(source)
+  const translation=await b.translate(echo)
+  assert.equal(b.original,source)
+  assert.ok(translation.includes('100 200 300 400 500 600 700'))
+  assert.equal(translation.match(/启用/g)?.length,2)
+  assert.match(translation,/禁用/)
+})
+test('引用编号不能因整句翻译而丢失或倍增',async()=>{
+  const source='The primary evaluation reports a 23.5% improvement in latency [7, 8].'
+  const result = await parts(source)[0].translate({translate:async s=>s.includes('[100') ? s : '主要评估报告延迟改善了 23.5% [7]。'})
+  assert.match(result,/\[7, 8\]/)
+  assert.equal(result.match(/23\.5%/g)?.length,1)
+})
+
+
+test('公式为主的页面按图注选择语种，推导式不喂给翻译器',async()=>{
+  const rule='Γ ⊢ (a, b) ⇒ c ∧ Γ ⊢ (x, y) ⇒ z ∧ x = y'
+  const paper=rule.repeat(20)+'\n\nFigure 1: First step.\n\nFigure 2: Second step.'
+  assert.equal((await identify(paper,{paper:true})).code,'en')
+  const [block]=parts(rule)
+  assert.equal(block.notation,true)
+  assert.equal(await block.translate({translate:async()=>{throw Error('formula entered the model')}}),rule)
+  assert.equal(parts('We compare a ≤ b and b ≥ c under the following five conditions.')[0].notation,false)
+})
+test('追加轮次保留精确值，不把比较关系改成追加',async()=>{
+  const a=await parts('Train the network for 32 more epochs.')[0].translate(echo)
+  assert.match(a,/additional 32 training cycles/)
+  const b=await parts('We ran for 3 more rounds than they did.')[0].translate(echo)
+  assert.match(b,/more rounds than/)
+})
+test('数据集列表中的相近编号不能合并',async()=>{
+  const label='We compare the following data sets: Set100, Set10, and Set2024.'
+  const out=await parts(label)[0].translate({translate:async t=>t.replace('Set100','Set10')})
+  for(const key of ['Set100','Set10','Set2024'])assert.ok(out.includes(key))
+})
+test('否定关系缺少保护对象时用独立词组回退，并提示含义歧义',async()=>{
+  const input='None of the policies protect clients against tracking.'
+  const out=await parts(input)[0].translate({translate:async t=>({'the policies':'这些策略',clients:'客户端',tracking:'跟踪'})[t]||'没有保护跟踪的客户。'})
+  assert.equal(out,'这些策略都无法保护客户端免受跟踪的影响。')
+  assert.ok(review('We reviewed the unsafe policies.','我们审阅了不安全的政策。').includes('unsafe 的具体含义'))
+})
+test('本机专用纠错不发送到云端，非中文目标不改写原意',async()=>{
+  const text='The question asks for 25 more trials.'
+  assert.equal(await parts(text,650,false)[0].translate(echo),text)
+  assert.equal(await parts(text,650,true,'en','de')[0].translate(echo),text)
+})
+test('选择含有重复标点和数字的语句，原文不随术语处理被改写',async()=>{
+  const text='On Windows 11, CleanKit reports 2.5% [3], [9] and uses 5 GB of RAM.'
+  const [block]=parts(text)
+  assert.equal(block.original,text)
+  const translated=await block.translate({translate:async t=>t.includes('Windows')?'数字被丢弃':t.replace('reports','报告')})
+  for (const v of ['Windows 11','2.5%','[3]','[9]','5 GB','CleanKit']) assert.ok(translated.includes(v),v)
+})
+
+test('句子切分不截断成员访问后紧接的受保护标识符',()=>{
+  const src=('This is an access. '.repeat(3)+'x?.config?.userID + host.RuntimeID. ').repeat(18)
+  for (const limit of [45,64,70,101,128,255,650]) {
+    const restored=parts(src,limit).map(b=>b.original).join('').replace(/\s/g,'')
+    assert.equal(restored,src.replace(/\s/g,''))
+  }
+})
+test('小数、脚注、版本号及软件包标识在分块后可无损还原',async()=>{
+  const src='Run @scope/demo@2.1.7-beta42.1 with RuntimeMode 3.1.2 (see Section 2.3). Rates went from 0.04 to 0.2.'
+  const [b]=parts(src)
+  assert.equal(b.original,src)
+  assert.ok(!b.input.includes('@scope'))
+  assert.ok(b.input.includes('Section'))
+  assert.equal(await b.translate(echo),src)
+  assert.match(parts('The formal model3 is evaluated.')[0].input,/model3/)
+})
+test('定量叙述的百分比修饰对象必须保留',async()=>{
+  const [b]=parts('The vendors provide 45% of devices with a patch.')
+  const out=await b.translate({translate:async t=>t.includes('45%')?'供应商提供设备的 45% 的补丁。':t})
+  assert.match(out,/为 45% 的设备提供补丁/)
+})
+test('抽样、数据重识别与代码插桩使用对应学术语义',async()=>{
+  const run=(src,output)=>parts(src)[0].translate({translate:async()=>output})
+  assert.match(await run('Aggregated survey data were re-identified.','汇总调查数据被重新确定。'),/重新识别/)
+  assert.match(await run('The framework instruments the source code for the analysis.','框架为源码添加了检测。'),/插桩/)
+  assert.match(await run('We derived ground truth from training data.','我们从训练数据得出了地面实况。'),/真实标注/)
+})
+test('普通英文和其他领域不会被套用实验室、统计或操作系统含义',async()=>{
+  const run=(src,output)=>parts(src)[0].translate({translate:async()=>output})
+  assert.equal(await run('We measured the sound of the instrument.','我们测量了乐器的声音。'),'我们测量了乐器的声音。')
+  assert.equal(await run('The state of the project is unclear.','项目的状态不明确。'),'项目的状态不明确。')
+  assert.equal(await run('The research covered the packaging of a product.','研究涵盖产品的包装。'),'研究涵盖产品的包装。')
+  assert.equal(await run('These are the features of a product.','这些是产品的功能。'),'这些是产品的功能。')
+})

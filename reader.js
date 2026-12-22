@@ -189,6 +189,15 @@
     const translated = document.createElement('div')
     translated.dir = 'auto'
     translated.lang = target
+    if (block.notation && !block.corrected) {
+      const note = document.createElement('small')
+      note.textContent = /[\uE000-\uF8FF]/.test(result)
+        ? '公式含特殊字体，请对照 PDF 原页' : '公式原样保留'
+      translated.textContent = result
+      row.append(note,translated)
+      scroll.append(row)
+      return
+    }
     const flags = block.corrected ? [] : review(block.original,result,block.from,target)
     if (block.corrected) {
       row.classList.add('reviewed')

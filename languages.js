@@ -49,8 +49,30 @@ async function classify(sample) {
   return {}
 }
 
+// Figure glyphs, author lists and numeric tables can dominate the first
+// screen of a paper. Detect from running text across the selection instead.
+function proseSample(input) {
+  const text = input.slice(0,24000).replace(/[\u0000-\u001f\u007f-\u009f]/g,' ')
+    .replace(/https?:\/\/\S+|[\w.-]+@[\w.-]+|\\[a-zA-Z]+\*?(?:\{[^{}]*\})?|\$[^$\n]*\$/g,' ')
+  const runs = text.match(/[\p{L}\p{M}][\p{L}\p{M}’'-]{1,}(?:[ ,.:;()“”/-]+[\p{L}\p{M}][\p{L}\p{M}’'-]{1,}){2,}/gu)
+  const prose = runs?.join(' ') || ''
+  const letters=text.match(/\p{L}/gu) || []
+  const latin=text.match(/\p{Script=Latin}/gu) || []
+  if (latin.length<letters.length*0.75 || prose.length < 45) return text.trim().slice(0,3000)
+  if (prose.length <= 3000) return prose
+  const mid = Math.floor(prose.length/2)
+  return [prose.slice(0,1000),prose.slice(mid-500,mid+500),prose.slice(-1000)].join(' ')
+}
+
+function englishEvidence(sample) {
+  const words = sample.toLowerCase().match(/\p{L}+/gu) || []
+  const anchors = words.filter(w=>/^(?:the|and|with|of|for|we|this|that|from|to|these|using|which|are|our|an|on|was|have|has|their|between|can|not|when|results|in|by|they|is|all|as|it|how|were|than)$/.test(w))
+  return new Set(anchors).size>=4 && anchors.length>=words.length*0.09 &&
+    words.filter(w=>/^[a-z]+$/.test(w)).length > words.length*0.8
+}
+
 async function identify(text, {hint='',context='',paper=false} = {}) {
-  const sample = text.slice(0,3000).replace(/https?:\/\/\S+|\\[a-zA-Z]+\*?(?:\{[^{}]*\})?|\$[^$]*\$/g,' ').trim()
+  const sample = paper ? proseSample(text) : text.slice(0,3000).replace(/https?:\/\/\S+|\\[a-zA-Z]+\*?(?:\{[^{}]*\})?|\$[^$]*\$/g,' ').trim()
   const language = canonical(hint)
   const letters = sample.match(/\p{L}/gu)?.length || 0
   if (!letters) return {code:language || 'en', uncertain:true}
@@ -75,7 +97,20 @@ async function identify(text, {hint='',context='',paper=false} = {}) {
     }
     if (language && !['zh','zh-Hant','ja','ko'].includes(language)) return {code:language,uncertain:true}
   }
+  // For formula pages, use repeated caption labels rather than guessing
+  // the language from single-letter variables and inference rules.
+  if (paper && (text.match(/[⇓⇐⇒→∈∪⊢⊔≜∧∀]/g)?.length||0)>=8 &&
+      (text.match(/(?:^|\n)\s*(?:Figure|Fig\.|Table|Equation|Lemma|Theorem|Algorithm)\s+[\dIVX]+[.:]/gi)?.length||0)>=2) {
+    return {code:'en',uncertain:true}
+  }
   const result = await classify(sample)
+  if (paper && !result.strong && /\d/.test(text) && (text.match(/\d/g)?.length || 0)>text.length*0.15) {
+    const labels=sample.toLowerCase().match(/\b(?:table|figure|count|total|size|number|mean|median|precision|recall|average|random|algorithm|results?|type|throughput|accuracy|baseline|with|without|time|data|test|order|queries|fixed|based|user|none|server|client|model|features?|requests?|errors?|cost|single|training|network|cache)\b/g) || []
+    if (new Set(labels).size >= 4) return {code:'en',uncertain:true}
+  }
+  if (paper && englishEvidence(sample) && (!result.strong || (text.match(/[0-9]/g)?.length || 0)>text.length*0.12)) {
+    return {code:'en',uncertain:!!result.code && result.code!=='en'}
+  }
   const code = canonical(result.code)
   if (code && (result.strong || !short)) return {code,uncertain:!result.strong && letters < 25}
   if (short && /^[a-z0-9 -]+$/i.test(sample)) return {code:'en',uncertain:true}
