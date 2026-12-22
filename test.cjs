@@ -100,7 +100,7 @@ function testWorld() {
     isReliable:true,languages:[{language:s.startsWith('Bonjour')?'fr':s.startsWith('Unknown')?'xx':'en',percentage:100}]
   })}}
   const world = vm.createContext({chrome,AbortController,setTimeout,clearTimeout})
-  for (const name of ['lexicon','text','languages','memory','translate']) {
+  for (const name of ['lexicon','terminology','text','languages','memory','translate']) {
     vm.runInContext(fs.readFileSync(__dirname+'/'+name+'.js','utf8'),world,{filename:name+'.js'})
   }
   return world
@@ -164,7 +164,7 @@ test('声明与执行是两个条件，主句含否定时保持原意',async()=>
 const {parseReview,reviewIndex,alignReviewed}=require('./memory.js')
 const glossary=require('./lexicon.js')
 test('专业词库可单独查询，每个词条保留原文和中译',async()=>{
-  assert.ok(Object.keys(glossary).length>=700)
+  assert.ok(Object.keys(glossary).length>=5000)
   for (const [en,zh] of Object.entries(glossary)) {
     assert.equal(en,en.toLowerCase())
     const group=parts(en)
@@ -405,4 +405,307 @@ test('普通英文和其他领域不会被套用实验室、统计或操作系�
   assert.equal(await run('The state of the project is unclear.','项目的状态不明确。'),'项目的状态不明确。')
   assert.equal(await run('The research covered the packaging of a product.','研究涵盖产品的包装。'),'研究涵盖产品的包装。')
   assert.equal(await run('These are the features of a product.','这些是产品的功能。'),'这些是产品的功能。')
+})
+
+const {lookupTerm,termMatches,acronyms,repairTerms,glossaryFor}=require('./terminology.js')
+test('词库全部可检索，不能让短语或自动复数遮住更长的词条',()=>{
+  for (const [en,zh] of Object.entries(glossary)) {
+    const hits=[...termMatches(en)]
+    assert.equal(hits.length,1,en)
+    assert.equal(hits[0].term,en)
+    assert.equal(hits[0].zh,zh,en)
+    assert.equal(lookupTerm(en),zh,en)
+  }
+  for (const [key,zh] of Object.entries(acronyms)) {
+    assert.equal(lookupTerm(key),key+' · '+zh)
+  }
+  assert.equal(lookupTerm('asr'),undefined)
+  assert.match(lookupTerm('ASR'),/攻击成功率.*自动语音识别/)
+})
+
+test('多种 PDF 连字符、复数和边界，保留原始 UTF-16 位置',()=>{
+  const text='İ β 🔎 False‑positive  rates; decision–tree ensembles, confusion matrices, security analyses, critical vertices.'
+  const hits=[...termMatches(text)]
+  assert.deepEqual(hits.map(m=>m.zh),['误报率','决策树集成','混淆矩阵','安全分析','关键顶点'])
+  for (const m of hits) assert.equal(text.slice(m.start,m.end),m.term)
+  for (const word of ['passkeys','PASSKEYS','Passkey']) assert.equal(lookupTerm(word),'通行密钥')
+  for (const word of ['my_passkeys','passkey123','tallPasskey','decisionTreeEnsemble','security\nanalysis','x.false_positive_rate']) assert.deepEqual([...termMatches(word)],[])
+  assert.equal(lookupTerm("Fisher’s exact test"),lookupTerm("Fisher's exact test"))
+  assert.equal(lookupTerm('Cohen’s kappa'),lookupTerm("Cohen's kappa"))
+})
+
+test('根据语境区分图的分量与组件、网络流量与道路交通、代码调用与电话',()=>{
+  const pairs=[
+    ['Each connected component has two edges.','每个连通组件有两条边缘。','每个连通分量有两条边。'],
+    ['The software components communicate.','这些软件组件相互通信。','这些软件组件相互通信。'],
+    ['Images from the edge device show the edges.','边缘设备显示边缘。','边缘设备显示边缘。'],
+    ['An analysis of encrypted network traffic patterns.','加密网络交通模式分析。','加密网络流量模式分析。'],
+    ['The camera network captures road traffic.','相机网络记录道路交通。','相机网络记录道路交通。'],
+    ['The Android API accepts calls from secondary profiles.','Android API 接受次要配置文件的呼叫。','Android API 接受次级用户资料的调用。'],
+    ['Two phone calls used this network service.','两个电话呼叫使用了本服务。','两个电话呼叫使用了本服务。'],
+    ['The classifier handles binary classification.','这个分类器处理二进制分类。','这个分类器处理二分类。'],
+    ['The binary code is packed.','二进制代码已加壳。','二进制代码已加壳。'],
+    ['Our tool examines policy coverage across vendors.','工具比较各厂商的保单覆盖率。','工具比较各厂商的政策覆盖范围。'],
+    ['The insurance policy covers dental care.','保单涵盖牙科护理。','保单涵盖牙科护理。'],
+    ['The developer imports several Rust crates.','开发者导入多个板条箱。','开发者导入多个crate。'],
+    ['We shipped wooden crates by sea.','我们通过海运运送木箱。','我们通过海运运送木箱。'],
+    ['We compile the dataset.','我们编译数据集。','我们构建数据集。'],
+    ['We compile the compiler.','我们编译编译器。','我们编译编译器。']
+  ]
+  for (const [en,actual,expected] of pairs) assert.equal(repairTerms(en,actual),expected,en)
+})
+
+test('局部语境决定精译术语，不给含义不同的句子强加译名',()=>{
+  const first=glossaryFor('The container image includes two files.')
+  assert.equal(first.get('container image'),'容器镜像')
+  assert.notEqual(glossaryFor('Our image classifier analyzes pixels.').get('image'),'镜像')
+  assert.equal(glossaryFor('We read the transcripts of interviews.').get('transcripts'),'转录稿')
+  assert.equal(glossaryFor('Students compared their school transcripts.').get('transcripts'),undefined)
+  assert.ok(!glossaryFor('The insurance policy coverage includes theft.').has('policy coverage'))
+  assert.ok(!glossaryFor('The study surveyed questions on Stack Overflow.').has('Stack Overflow'))
+  assert.equal(glossaryFor('A graph consists of edges and vertices.').get('edges'),'边')
+})
+
+test('单位大小写、比率、相对增幅及百分点分别核对',async()=>{
+  assert.deepEqual(review('Data rate of 75 Mbps.','数据速率为 75 Mb/s。'),[])
+  assert.ok(review('We saw 19.5 Gb.','我们观测到 19.5 GB。').includes('数值与单位'))
+  assert.deepEqual(review('Rates ranged from 2%– 5%.','占比为2%–5%。'),[])
+  assert.deepEqual(review('At least 10M downloads.','至少 1,000 万次下载。'),[])
+  const sentence='Our measured rate was no more than 12% higher than the baseline.'
+  assert.deepEqual(review(sentence,'测得的比率最多比基线高 12%。'),[])
+  for (const out of ['比率不超过基线的 12%。','比基线低12%。','比基线高12个百分点。']) assert.ok(review(sentence,out).includes('相对增幅、降幅或百分点'))
+  assert.ok(review('The difference was 12 percentage points lower than expected.','比预期低12%。').includes('相对增幅、降幅或百分点'))
+  assert.ok(review('Only if two users agree can it proceed.','两名用户同意就可以继续。').includes('必要条件'))
+  assert.deepEqual(review('Only if two users agree can it proceed.','只有两名用户同意才可以继续。'),[])
+  assert.ok(review('Not all requests fail.','请求全部都不成功。').includes('部分与全部的区别'))
+  assert.equal(cleanPDF('We counted 3, 214 servers [3, 214].'),'We counted 3,214 servers [3, 214].')
+  assert.equal(cleanPDF('Two coordinates (3, 214) and (7, 999).'),'Two coordinates (3, 214) and (7, 999).')
+})
+
+test('引语截断时分开恢复，不能只留下引号前的内容',async()=>{
+  const sentence='One participant in our survey explained: “The system did not send a notification.”'
+  assert.ok(review(sentence,'一位参与者解释说：').includes('可能漏译的内容'))
+  const model={translate:async text=>text.startsWith('One')?'一位参与者解释说：':'“系统没有发送通知。”'}
+  const b=parts(sentence)[0]
+  assert.equal(b.original,sentence)
+  assert.match(await b.translate(model),/解释说：\s*“系统没有发送通知。”/)
+})
+
+test('短论文句子的英语线索不会覆盖其他语言正文',async()=>{
+  const world=testWorld()
+  world.chrome.i18n.detectLanguage=async()=>({isReliable:true,languages:[{language:'fr',percentage:100}]})
+  for (const text of ['Use the library to generate C header files.', 'We followed the same procedure for all modules.', 'Our study includes 54 participants.']) {
+    assert.equal((await world.identify(text,{paper:true})).code,'en',text)
+  }
+  assert.equal((await world.identify('Nous utilisons le machine learning pour analyser ces documents.',{paper:true})).code,'fr')
+  assert.equal((await world.identify('この実験では新しい結果が得られました。',{paper:true})).code,'ja')
+})
+
+test('本地模型接收完整句法，保护公式、标签、代码与原文',async()=>{
+  const original='We study binary classification with $x_i$ and `measure()` [9].'
+  let prompt
+  const model={
+    localModel:async s=>{ prompt=s;return s.replace('We study binary classification with','我们研究二进制分类，使用').replace(' and ',' 和 ') },
+    fallback:()=>assert.fail('意外回退'),translate:()=>assert.fail('意外调用 Chrome')
+  }
+  const [block]=parts(original)
+  const translated=await block.translate(model)
+  assert.ok(prompt.includes('binary classification') && !prompt.includes('measure') && !prompt.includes('x_i'))
+  assert.equal(block.original,original)
+  assert.match(translated,/二分类/)
+  for(const token of ['$x_i$','`measure()`','[9]']) assert.ok(translated.includes(token))
+})
+
+test('本机模型丢失数值则重试或明确回退，不接受错误单位和缺失的标记',async()=>{
+  for(const [input,bad] of [
+    ['The measured volume is 21 Gb.','观测到的流量为21 GB。'],
+    ['Approval was not granted for this request.','请求已获批。'],
+    ['The change affected 5% of samples [9].','变动影响了5%的样本。']
+  ]) {
+    let rejected=0
+    const result=await parts(input)[0].translate({localModel:async()=>bad,fallback:()=>{rejected++},translate:async s=>s})
+    assert.equal(rejected,1)
+    assert.notEqual(result,bad)
+    for(const token of input.match(/21 Gb|5%|\[9\]/g)||[]) assert.ok(result.includes(token),token)
+  }
+})
+
+test('本机模型收到的是相对比较，不改变对照原文或把占比改成增幅',async()=>{
+  const orig='The cost is no greater than 12% more than the baseline.'
+  const [block]=parts(orig)
+  const output=await block.translate({
+    localModel:async s=>{
+      assert.match(s,/at most 12% higher than/i)
+      return '成本最多比基线高 12%。'
+    },fallback:()=>assert.fail('比较关系误判')
+  })
+  assert.equal(block.original,orig)
+  assert.deepEqual(review(orig,output),[])
+  const ratio='The cost is no more than 12% of the original amount.'
+  await parts(ratio)[0].translate({localModel:async s=>{ assert.equal(s,ratio);return '成本不超过原来的 12%。' },fallback:()=>assert.fail('不应回退')})
+})
+
+test('英语以外及云端精译不会触发 Ollama 请求',()=>{
+  const w=testWorld(),signal=new AbortController().signal
+  for (const [from,to,cloud,model] of [['en','zh',false,null],['en','zh',true,{}],['en','fr',false,{}],['ja','zh',false,{}]]) {
+    const engine=w.engineFor(from,to,true,cloud,signal,()=>{},model)
+    assert.equal(engine.localModel,undefined)
+  }
+})
+
+test('本机模型连接中断只尝试一次，不重试云端，取消操作继续生效',async()=>{
+  const world=testWorld(), abort=new AbortController(), model={offline:false,fallbacks:0}
+  let attempts=0
+  world.chrome.runtime={connect(){attempts++;throw Error('连接失败')}}
+  const engine=world.engineFor('en','zh',true,false,abort.signal,()=>{},model)
+  assert.equal(await engine.localModel('Example A'),null)
+  assert.equal(await engine.localModel('Example B'),null)
+  assert.equal(attempts,1)
+  assert.ok(model.offline)
+  abort.abort()
+  await assert.rejects(engine.localModel('Example C'),{name:'AbortError'})
+})
+
+
+test('同一词在代码、硬件和普通上下文中的不同含义',()=>{
+  assert.equal(repairTerms('We read cellular IPs.','我们读取细胞 IP。'),'我们读取蜂窝网络 IP。')
+  assert.equal(repairTerms('The application form describes a plant cell.','表格描述一个植物细胞。'),'表格描述一个植物细胞。')
+  assert.equal(repairTerms('A typed function takes a double pointer.','函数接收双指针。'),'函数接收二级指针。')
+  assert.equal(repairTerms('A cast between these types is an upcast.','铸件属于上传。'),'类型转换属于向上转型。')
+  assert.equal(repairTerms('We upload a cast photo.','我们上传演员照片。'),'我们上传演员照片。')
+  assert.equal(repairTerms('The runtime sanitizer is disabled.','消毒剂已关闭。'),'运行时错误检测器已关闭。')
+  assert.equal(repairTerms('We bought a bottle of hand sanitizer.','我们买了消毒剂。'),'我们买了消毒剂。')
+  assert.equal(repairTerms('We use a container image.','我们使用容器镜像。'),'我们使用容器镜像。')
+  assert.equal(repairTerms('These static analysis tools support RTOSes.','这些静态分析工具支持 RTOSE。'),'这些静态分析工具支持 RTOS。')
+  assert.deepEqual(review('We selected a 16th of the samples.','我们选了样本的 1/16。'),[])
+  assert.deepEqual(review('We selected a 16th of the samples.','我们选了样本的 16 分之一。'),[])
+  assert.ok(review('We selected a 16th of the samples.','我们选了16个样本。').includes('数字或百分比'))
+  assert.ok(review('No more than 8 users.','8 名用户。').includes('否定条件'))
+  assert.deepEqual(review('No fewer than 8 users.','至少 8 名用户。'),[])
+  assert.ok(review('The team did not see a pattern suggesting a significant change.','未发现一致模式，表明存在明显改变。').includes('否定的适用范围'))
+})
+
+// The worker has no access to an actual browser, network, key or local model.
+function fakeService(send) {
+  const fs=require('node:fs'),vm=require('node:vm')
+  const chrome={
+    runtime:{onConnect:{addListener(){}},onMessage:{addListener(){}},id:'fixture',getURL:k=>'chrome-extension://fixture/'+k},
+    permissions:{contains:async p=>p.origins[0]==='http://127.0.0.1/*'},
+    storage:{local:{get:async()=>({hyMt:true})}}
+  }
+  const world=vm.createContext({chrome,fetch:send,TextDecoderStream,AbortController,DOMException,setTimeout,clearTimeout})
+  function read(name) {vm.runInContext(fs.readFileSync(__dirname+'/'+name,'utf8'),world,{filename:name})}
+  world.importScripts=(...files)=>files.forEach(read)
+  read('service.js')
+  return world
+}
+test('精译仅访问固定本机端口，分片合并中文，拒绝改地址和模型',async()=>{
+  const calls=[]
+  const world=fakeService(async(url,opts)=>{
+    calls.push([url,opts])
+    const bytes=new TextEncoder().encode('{"response":"你好","done":false}\n{"response":"。","done":true,"done_reason":"stop"}')
+    return new Response(new ReadableStream({start(controller){
+      controller.enqueue(bytes.slice(0,15));controller.enqueue(bytes.slice(15));controller.close()
+    }}))
+  })
+  const answer=await world.localRequest({},{
+    action:'translate',text:'We measured binary classification accuracy.',technical:true,
+    url:'https://example.org/',model:'other'
+  },new AbortController())
+  assert.equal(answer.result,'你好。')
+  const [[url,opts]]=calls
+  assert.equal(url,'http://127.0.0.1:11434/api/generate')
+  assert.equal(opts.redirect,'error')
+  assert.equal(opts.credentials,'omit')
+  const body=JSON.parse(opts.body)
+  assert.equal(body.model,'leafread-hymt3:7b')
+  assert.ok(!Object.hasOwn(opts.headers,'Authorization'))
+  assert.match(body.prompt,/二分类/)
+  assert.ok(!body.prompt.includes('example.org'))
+  assert.ok(!world.validSender({id:'other',frameId:0,url:'https://www.overleaf.com/project/example'}))
+  assert.ok(!world.validSender({id:'fixture',frameId:1,url:'https://www.overleaf.com/project/example'}))
+})
+test('服务未授权、功能关闭、保留符号和截断响应均不得冒充完整译文',async()=>{
+  let count=0
+  const w=fakeService(async()=>{ count++;return new Response('{"done":true,"done_reason":"length","response":"不完整"}\n') })
+  const translate=text=>w.localRequest({}, {action:'translate',text},new AbortController())
+  await assert.rejects(translate('<|eos|>'),/未启用|格式/)
+  w.chrome.storage.local.get=async()=>({})
+  await assert.rejects(translate('Test'),/未启用/)
+  w.chrome.storage.local.get=async()=>({hyMt:true})
+  assert.equal(count,0)
+  await assert.rejects(translate('Test'),/完整/)
+  w.chrome.permissions.contains=async()=>false
+  await assert.rejects(translate('Test'),/授权/)
+  assert.equal(count,1)
+})
+
+
+test('PDF 上下文只导出主题开关，不转交相邻文本，不影响云端',async()=>{
+  const w=testWorld()
+  const context='Private context phrase. The C compiler builds the source code. The graph has vertices and edges.'
+  const topics=w.documentTopics(context)
+  assert.deepEqual(Object.keys(topics).sort(),['graph','malware','measurement','network','programming'])
+  assert.ok(topics.graph && topics.programming)
+  assert.ok(Object.values(topics).every(v=>typeof v==='boolean'))
+  const source='The team evaluated these functions on Tuesday.'
+  const item={text:source,paper:true,topics}
+  const plan=await w.planTranslation(item,'en','zh',false,new AbortController().signal)
+  let captured
+  const translated=await plan.blocks[0].translate({
+    localModel:async (text,hints)=>{captured={text,hints};return '团队在周二评估了这些功能。'},
+    fallback:()=>assert.fail('意外回退')
+  })
+  assert.match(translated,/函数/)
+  assert.equal(captured.text,source)
+  assert.equal(captured.hints.programming,true)
+  assert.ok(!JSON.stringify(captured).includes('Private'))
+  const cloud=await w.planTranslation(item,'en','zh',true,new AbortController().signal)
+  assert.equal(await cloud.blocks[0].translate(echo),source)
+  assert.equal(repairTerms('The hardware components are isolated.','硬件组件相互隔离。',topics),'硬件组件相互隔离。')
+  assert.equal(repairTerms('These components contain many edges.','这些组件有许多边缘。',topics),'这些连通分量有许多边。')
+  assert.equal(repairTerms('A proxy function handles traffic.','代理功能处理流量。',topics),'代理功能处理流量。')
+  assert.equal(repairTerms('The user recorded character deletions.','用户记录了字符缺失。'),'用户记录了字符删除。')
+  assert.equal(repairTerms('Cellular IPs were logged.','已记录移动 IP。'),'已记录蜂窝网络 IP。')
+})
+
+test('模型保留带引文的软件名，拒绝把错误响应写回原文',async()=>{
+  const item='We evaluated the release of “Simple Sample Suite” [12] in the laboratory.'
+  const block=parts(item)[0]
+  const result=await block.translate({
+    localModel:async prompt=>{
+      assert.ok(!prompt.includes('Simple Sample Suite'))
+      return '我们评估了'+prompt.match(/\[\d+\]/g).join(' ')+'。'
+    },
+    fallback:()=>assert.fail('保护标记未恢复')
+  })
+  assert.equal(block.original,item)
+  assert.ok(result.includes('“Simple Sample Suite”')&&result.includes('[12]'))
+})
+
+
+test('月份、十进制数量级与并列强调不会被误认为新增数字或否定',()=>{
+  assert.deepEqual(review('The public data is from July 1st of 2024.','公开数据来自2024年7月1日。'),[])
+  assert.deepEqual(review('In June 2020 we counted 1M MAU.','2020年6月统计为100万月活跃用户。'),[])
+  assert.ok(review('The data is from July 1st of 2024.','数据来自2024年8月1日。').includes('数字或百分比'))
+  assert.deepEqual(review('Not only developers but also users agreed.','开发者和用户都表示同意。'),[])
+  assert.ok(review('Not only was it slow, it did not finish.','运行缓慢，也顺利完成。').includes('否定条件'))
+  assert.equal(repairTerms('Only mobile devices have cellular IPs.','仅移动设备拥有移动 IP。'),'仅移动设备拥有蜂窝网络 IP。')
+})
+
+test('遇到缩写重试时只恢复软标记，不触碰行内代码中的中文',async()=>{
+  const orig='We checked cellular IPs with `format("细胞 IP")` [7].'
+  let calls=0
+  const actual=await parts(orig)[0].translate({
+    localModel:async text=>{
+      calls++
+      if(calls===1) return '遗漏了引文。'
+      return text.replace('We checked cellular','我们检查了移动').replace(' with ','，使用')
+    },
+    fallback:()=>assert.fail('本机重试应成功')
+  })
+  assert.equal(calls,2)
+  assert.ok(actual.includes('蜂窝网络 IP'))
+  assert.ok(actual.includes('`format("细胞 IP")`'))
+  assert.ok(actual.includes('[7]'))
 })

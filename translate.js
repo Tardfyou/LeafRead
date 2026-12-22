@@ -61,8 +61,33 @@ async function getLocal(sourceLanguage, targetLanguage, signal, progress) {
   return engine
 }
 
-function engineFor(from,to,technical,cloud,signal,progress) {
-  return {
+// Closing the panel or making a new selection stops this model request.
+function askLocalModel(request,signal) {
+  return new Promise((resolve,reject)=>{
+    signal.throwIfAborted()
+    const port=chrome.runtime.connect({name:'leafread-hymt'})
+    const abort=()=>finish({error:'已取消。'})
+    const timer=setTimeout(()=>finish({error:'本机模型响应超时。'}),95000)
+    signal.addEventListener('abort',abort,{once:true})
+    port.onDisconnect.addListener(()=>{
+      void chrome.runtime.lastError
+      finish({error:'本机精译连接中断。'})
+    })
+    function finish(value) {
+      if (value.busy) return
+      clearTimeout(timer)
+      signal.removeEventListener('abort',abort)
+      port.disconnect()
+      if (value.error) reject(Error(value.error))
+      else resolve(value)
+    }
+    port.onMessage.addListener(finish)
+    port.postMessage(request)
+  })
+}
+
+function engineFor(from,to,technical,cloud,signal,progress,model) {
+  const engine = {
     async translate(text) {
       signal.throwIfAborted()
       if (cloud) {
@@ -82,6 +107,23 @@ function engineFor(from,to,technical,cloud,signal,progress) {
       }
     }
   }
+  if (model && !cloud && from==='en' && to==='zh') {
+    engine.localModel = async (text,topics)=>{
+      signal.throwIfAborted()
+      if (model.offline) return null
+      try {
+        const value=await askLocalModel({action:'translate',text,technical,topics},signal)
+        signal.throwIfAborted()
+        return value.result
+      } catch {
+        signal.throwIfAborted()
+        model.offline=true
+        return null
+      }
+    }
+    engine.fallback=()=>{ model.fallbacks++ }
+  }
+  return engine
 }
 
 // Decide separately for each substantial paragraph on a multilingual page.
@@ -125,13 +167,16 @@ async function planTranslation(item, requested, target, cloud, signal) {
       blocks.push({from,original:group.text})
       continue
     }
-    const technical = item.paper || (typeof terms !== 'undefined' && Object.hasOwn(terms,group.text.toLowerCase())) || /\b(?:vulnerabilit(?:y|ies)|attack(?:er)?s?|threat model|security|fail[- ](?:open|closed)|taint|access control|use-after-free|precision and recall)\b/i.test(group.text)
+    const technical = item.paper ||
+      (from==='en' && target==='zh' && technicalEnglish(group.text.slice(0,500))) || (typeof lookupTerm !== 'undefined' && !!lookupTerm(group.text)) || /\b(?:vulnerabilit(?:y|ies)|attack(?:er)?s?|threat model|security|fail[- ](?:open|closed)|taint|access control|use-after-free|precision and recall)\b/i.test(group.text)
+    const topics = !cloud && item.paper && from==='en' && target==='zh'
+      ? item.topics || documentTopics(group.text) : undefined
     const pieces = reviewed?.lookup && from==='en' && target==='zh'
       ? group.text.split(/\n\s*\n/).flatMap(para=>alignReviewed(para,reviewed.lookup))
       : [{original:group.text}]
     for (const unit of pieces) {
       if (unit.corrected) { blocks.push(unit); continue }
-      for (const block of parts(unit.original,cloud ? 3200 : 650,!cloud,from,target,technical)) {
+      for (const block of parts(unit.original,cloud ? 3200 : 650,!cloud,from,target,technical,topics)) {
         blocks.push({...block,from,technical})
       }
     }

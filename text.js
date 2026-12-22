@@ -7,6 +7,7 @@ function cleanPDF(text) {
     .replace(/(^|[“"「]\s*)\[([A-Za-z])\](?=[a-z]{1,}\b)/g,'$1$2')
     .replace(/\b([A-Z]) ([A-Z]{4,})\b/g, (m,a,b) =>
       Object.hasOwn(headings,(a+b).toLowerCase()) ? a+b : m)
+    .replace(/\b(CVE-\d{4}-)[ \t]+(?=\d{4,}\b)/gi,'$1')
     .replace(/[ﬀﬁﬂﬃﬄ]/g, s => s.normalize('NFKC'))
     .replace(/\u00ad\s*/g, '')
     .replace(/([a-zA-Z]+)[‐-][ \t]*\r?\n[ \t]*(?=([a-zA-Z]+))/g, (_, word, next) => {
@@ -20,7 +21,7 @@ function cleanPDF(text) {
     .replace(/[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*/g, s => (s.split('\n').length > 2 ? '\n\n' : ' '))
     // PDF.js may insert a space after a grouping comma. Restrict repairs to
     // count phrases, not reference lists, coordinate pairs or bare sequences.
-    .replace(/\[[^\]\n]*\]|\([^()\n]*\)|(?<![\d.,])\d{1,3}(?:,[ \t]?\d{3})+(?= (?:[a-z]+[- ]){0,3}(?:repositor(?:y|ies)|samples?|projects?|programs?|documents?|lines?|files?|examples?|requests?|cases?|tokens?|users?|entries|records?|instances?|functions?|packages?|systems?|applications?|observations?|trials?|participants?|experiments?|datasets?|models?|tasks?|commits?|vulnerabilities|defects?|agents?|runs?|pages?|queries|pairs?|reports?|rows?|tests?|events?|items?|words?|messages?|images?|points?)\b)/gi,
+    .replace(/\[[^\]\n]*\]|\([^()\n]*\)|(?<![\d.,])\d{1,3}(?:,[ \t]?\d{3})+(?= (?:[a-z]+[- ]){0,3}(?:devices?|hosts?|vendors?|servers?|websites?|clients?|accounts?|versions?|libraries|packets?|binaries|networks?|apps?|identifiers?|instructions?|nodes?|edges?|addresses|domains?|crates?|classes|responses?|transactions?|APIs?|permissions?|repositor(?:y|ies)|samples?|projects?|programs?|documents?|lines?|files?|examples?|requests?|cases?|tokens?|users?|entries|records?|instances?|functions?|packages?|systems?|applications?|observations?|trials?|participants?|experiments?|datasets?|models?|tasks?|commits?|vulnerabilities|defects?|agents?|runs?|pages?|queries|pairs?|reports?|rows?|tests?|events?|items?|words?|messages?|images?|points?)\b)/gi,
       value => /^\d/.test(value) ? value.replace(/,[ \t]+/g,',') : value)
     .replace(/(\d),[ \t]+(\d{3})(?=[ \t]*(?:[⋆★]|-[a-z]))/gi,'$1,$2')
     .replace(/(\d) -(?=[a-z])/g,'$1-')
@@ -66,6 +67,23 @@ function layerText(layer, focus) {
   return paragraph?.replace('\uE100','') || ''
 }
 
+// Use only topic flags from the visible PDF page. No context text is
+// retained or attached to a translation request.
+function documentTopics(text='') {
+  const s=text.slice(0,24000)
+  const graph = /\b(?:connected components?|graph learning|graph construction|interaction graphs?|subgraphs?)\b/i.test(s) ||
+    (/\b(?:vertices|vertex|edges?|graphs?)\b/i.test(s) && /\b(?:clustering|adjacency|edges? (?:of|in)|connected|vertices|vertex)\b/i.test(s))
+  const programming = /\b(?:source code|node pointers?|data structures?|linked[- ]lists?|programming|compiler|bytecode|function calls?|compil\w+|writing code|C\+\+|Rust|memory safety|system calls?|lines? of code)\b/i.test(s)
+  const network = /\b(?:TCP|DNS|URL|hostnames?|IP addresses?|proxy networks?|network traffic|cellular network)\b/i.test(s)
+  const malware = /\b(?:malware|antivirus|trojans?|goodware|botnets?|ransomware)\b/i.test(s)
+  const measurement = /\b(?:traces?|dataset|logs?|measurement)\b/i.test(s) && /\b(?:tracking|clicks?|browsing|privacy|malware|traffic)\b/i.test(s)
+  return {graph,programming,network,malware,measurement}
+}
+function pdfTopics(layer) {
+  if (!layer) return
+  return documentTopics([...layer.querySelectorAll('span')].map(span=>span.textContent).join(' '))
+}
+
 function pageText() {
   let best = 0, page
   for (const node of document.querySelectorAll('.pdfViewer .page, .pdfjs-viewer .page')) {
@@ -97,7 +115,7 @@ function selection(scope) {
   const parent = node => node.nodeType === 1 ? node : node.parentElement
   const inside = isPDF ? '.pdfViewer, .pdfjs-viewer, .textLayer' : '.cm-editor, .ace_editor'
   if (![sel.anchorNode,sel.focusNode].every(n => parent(n)?.closest(inside))) return null
-  return {text:isPDF ? cleanPDF(sel.toString()) : sel.toString().trim(), label:isPDF ? 'PDF 选区' : 'LaTeX 选区'}
+  return {text:isPDF ? cleanPDF(sel.toString()) : sel.toString().trim(), label:isPDF ? 'PDF 选区' : 'LaTeX 选区', topics:isPDF ? pdfTopics(scope.closest('.textLayer')) : undefined}
 }
 
 // Keep math, command arguments that identify references, URLs and citations intact.
@@ -117,7 +135,9 @@ function academicHeading(text) {
   return Object.hasOwn(headings,name) ? match[1]+headings[name] : ''
 }
 
-const terms = typeof module !== 'undefined' ? require('./lexicon.js') : securityLexicon
+const {terms, variants, acronyms, lookupTerm, termMatches, replaceTerms, repairTerms, glossaryFor} =
+  typeof module !== 'undefined' ? require('./terminology.js') : leafTerms
+
 // Let Chrome see the grammar of terms it already handles well. Apply narrow
 // vocabulary corrections only if the corresponding English term occurs.
 const natural = {
@@ -132,35 +152,7 @@ const natural = {
   'precision and recall': ['精度和召回率','精确率和召回率'],
   'side-channel attacks': ['旁通道攻击','侧信道攻击']
 }
-// Only inflect count nouns. In particular, do not match partial identifiers.
-const countNouns = new Set([
-  'address','advisory','agent','alert','algorithm','analyzer','application','approach','arm',
-  'attack','boundary','branch','browser','call','callback','capability','case','chain',
-  'channel','check','class','classifier','client','codebase','command','component','condition',
-  'configuration','constraint','consumer','context','controller','counterexample','dataset','declaration','dependency',
-  'detector','device','dispatcher','dominator','edge','endpoint','entry','error','event',
-  'example','execution','family','feature','field','file','flag','flow','framework',
-  'function','graph','group','guard','handler','harness','hook','identifier','interface',
-  'interval','interview','invariant','invocation','key','language','lattice','layer','library',
-  'loop','manifest','matcher','method','metric','mode','model','module','network',
-  'notification','obligation','operation','package','parser','participant','password','path','pathway',
-  'pattern','permission','point','policy','primitive','principle','processor','project','property',
-  'query','question','rate','record','register','repository','request','requirement','resolver',
-  'resource','result','route','rule','runner','runtime','sample','score','sensor',
-  'server','session','set','sink','slice','snapshot','solver','state','store',
-  'study','subset','system','test','token','tokenizer','tool','trace','tracker',
-  'transcript','user','value','vector','verdict','vulnerability',
-])
-const variants = new Map(Object.entries(terms))
-for (const [en,zh] of Object.entries(terms)) {
-  if (!countNouns.has(en.split(' ').at(-1))) continue
-  const plural = en.endsWith('y') && !en.endsWith('ey') ? en.slice(0,-1)+'ies' :
-    en+(/(?:ss|ch|sh|x)$/.test(en)?'es':'s')
-  if (!variants.has(plural)) variants.set(plural,zh)
-}
-const fixed = [...variants.keys()].sort((a,b)=>b.length-a.length)
-const termPattern = new RegExp('\\b(?:' + fixed.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|') + ')(?![\\w])','gi')
-const identifiers = /\b(?:[A-Z]\.[a-z]|[A-Z]{2,}-(?!(?:Based|Assisted|Related|Specific|Enabled|Driven|Level|Powered)\b)[A-Z][a-z]+|npm(?: (?:audit|install|test|run|update))?|pip|Yarn|CVE-\d{4}-\d{4,}|[A-Za-z]\w*(?=\(\))|(?:[A-Z][a-zA-Z]{1,}|[a-z]+[A-Z][A-Za-z]*)[-.]?\d+[A-Za-z0-9]*|[A-Za-z0-9]*[a-z][A-Z][A-Za-z0-9]*|TypeScript|JavaScript|Python|Rust|Golang|Zig|Java|Kotlin|PHP|CodeQL|Semgrep|GitHub|GitLab|Docker|Linux|Unix|Windows|macOS|Node\.js|WebSocket|AutoGPT|PyPI|Claude Code|Codex|ChatGPT|LangChain|LangGraph|OpenAI|PowerShell|React|Bash|YAML|TOML|SQL|NoSQL|Redis|SQLite|PostgreSQL|TensorFlow|PyTorch|[A-Z]{2,}(?:-[A-Z0-9]+)*s?|[A-Za-z_]\w*_\w+)\b(?:\(\))?/g
+const identifiers = /\b(?:[A-Z]\.[a-z]|[A-Z]{2,}-(?!(?:Based|Assisted|Related|Specific|Enabled|Driven|Level|Powered)\b)[A-Z][a-z]+|npm(?: (?:audit|install|test|run|update))?|pip|Yarn|CVE-\d{4}-\d{4,}|[A-Za-z]\w*(?=\(\))|(?:[A-Z][a-zA-Z]{1,}|[a-z]+[A-Z][A-Za-z]*)[-.]?\d+[A-Za-z0-9]*|[A-Za-z0-9]*[a-z][A-Z][A-Za-z0-9]*|[A-Z]{2,}[a-z]+(?:[A-Z][a-z]+)*|Makefile|CMakeLists\.txt|TypeScript|JavaScript|Python|Rust|Golang|Zig|Java|Kotlin|PHP|CodeQL|Semgrep|GitHub|GitLab|Docker|Linux|Unix|Windows|macOS|Node\.js|WebSocket|AutoGPT|PyPI|Claude Code|Codex|ChatGPT|LangChain|LangGraph|OpenAI|PowerShell|React|Bash|YAML|TOML|SQL|NoSQL|Redis|SQLite|PostgreSQL|TensorFlow|PyTorch|[A-Z]{2,}(?:-[A-Z0-9]+)*s?|[A-Za-z_]\w*_\w+)\b(?:\(\))?/g
 
 const versionLabel = /\b(?:(?:Windows|Android|macOS|iOS|Linux|Ubuntu|Debian|Chrome|Firefox|Python|Java|PHP|OpenSSL|Node\.js) \d+(?:\.[\dx]+)*|[A-Z][A-Za-z0-9.]+ \d+(?:\.[\dx]+)+)\b/g
 const isVersion = value => !/^(?:Section|Fig\.?|Figure|Table|Chapter|Definition|Equation|Algorithm|Listing|Part|Appendix|Case|Step) /i.test(value)
@@ -169,13 +161,18 @@ const isVersion = value => !/^(?:Section|Fig\.?|Figure|Table|Chapter|Definition|
 // is ambiguous, so protect it only in code or programming-language context.
 function technicalInput(text, mask) {
   const goLanguage = /\b(?:Rust|Python|Zig|Golang|programming languages?|Go (?:program|code|module|package))\b/i.test(text)
-  const input = text.replace(termPattern, (term,pos,str)=>{
-    const key = term.toLowerCase()
-    if (Object.hasOwn(natural,key)) return term
-    if (/^(?:machine learning|adversarial learning|target labels?|adaptive attacks?|deep neural networks?|risk-based authentication|adaptive authentication|neural networks?|deep learning|virtual reality|user stud(?:y|ies)|web browsers?|training data|test sets?|dataset|classifiers?|account security|online advertising|network traffic|privacy polic(?:y|ies)|software packages?|code coverage|user-facing|feature extraction|static features?|dynamic features?|language models?|third-party|sampling rate|first-party|personal data|data collection|data sharing|sensitive information|sensitive data|random forests?|support vector machines?)$/.test(key)) return term
+  const input = replaceTerms(text, (term,pos,str,key,zh)=>{
+    // Keep the noun that a percentage quantifies visible to the parser.
+    if (/(?:\d+%|\[\d{5,}\]) of (?:[\w-]+ ){0,6}$/i.test(str.slice(Math.max(0,pos-100),pos))) return term
+    if (/^(?:lower bounds?|upper bounds?|app stores?|system services?|automated verification|legacy systems?|application frameworks?|permission mappings?|access control enforcement|phone app stores?|poisoning rat(?:e|io)s?|input samples?|clean input|re-identification risk|trojan triggers?|neural architecture|sample size|test results?)$/.test(key)) return term
+    if (!/[ -]/.test(key) && !/^(?:malware|grayware|goodware|fuzzers?|passkeys?|guardrails?|deadlocks?|ransomware|spyware|subagents?|allowlists?|denylists?|blocklists?|botnets?|hyperparameters?|phishing|pseudonymization|deanonymization|testbeds?)$/.test(key)) return term
+    if (key==='policy coverage' && /\b(?:insurance|insur\w*|medical|claims?|deductibles?|premiums?|liabilit\w*)\b/i.test(str)) return term
+    if (/^snack ?bars?$/.test(key) && !/\b(?:Android|Chrome|apps?|toast|pop-up|screen|UI|browser)\b/i.test(str)) return term
+    if (Object.hasOwn(natural,key) || /^unsafe (?:code|blocks?|functions?|operations?|traits?)$/.test(key)) return term
+    if (/^(?:client-side|server-side|tracking protection|targeted attacks?|script injection|machine learning|adversarial learning|target labels?|adaptive attacks?|deep neural networks?|risk-based authentication|adaptive authentication|neural networks?|deep learning|virtual reality|user stud(?:y|ies)|web browsers?|training data|test sets?|dataset|classifiers?|account security|online advertising|network traffic|privacy polic(?:y|ies)|software packages?|code coverage|user-facing|feature extraction|static features?|dynamic features?|language models?|third-party|sampling rate|first-party|personal data|data collection|data sharing|sensitive information|sensitive data|random forests?|support vector machines?)$/.test(key)) return term
     if (/(?:policy|policies|rules|requirements|constraints)$/.test(key) && /^ without enforcing them on /.test(str.slice(pos+term.length))) return term
     if (/^fails? (?:open|closed)$/.test(key) && /^ (?:when|if|on|during|upon)\b/i.test(str.slice(pos+term.length))) return term
-    return mask(term,variants.get(key))
+    return mask(term,zh)
   })
   // Long all-caps titles should be translated, not treated as acronyms.
   const versioned = input.replace(versionLabel, v=>isVersion(v) ? mask(v,v) : v)
@@ -188,12 +185,48 @@ function technicalInput(text, mask) {
   return goLanguage ? names.replace(/\bGo\b/g, word=>mask(word,word)) : names
 }
 
+function missingNegation(source, result) {
+  // Maxima/minima can be affirmative in Chinese ("最多", "至少").
+  const other=source
+    .replace(/\bnot (?:only|just|merely)\b/gi,s=>/也|而且|同时|还|并且|同样|都|均|更/.test(result)?'':s)
+    .replace(/\b(?:no|not) (?:more|greater|higher) than(?=\s+\d)/gi, s=>/最多|至多|上限|不超|不高/.test(result)?'':s)
+    .replace(/\b(?:no|not) (?:less|fewer|lower) than(?=\s+\d)/gi, s=>/至少|最少|下限|不低|不少/.test(result)?'':s)
+  return /\b(?:no|never|not|cannot|neither|without|unless)\b|n['’]t\b/i.test(other) &&
+    !/[不无沒没未非否难免除缺禁拒]/.test(result)
+}
+
+const ordinalFraction=/\b(?:a|one)\s+([2-9]\d*|1\d+)(?:nd|rd|th|st) of (?=(?:the |all |our )?(?:[a-z-]+ ){0,2}(?:users|samples|devices|records|clients|visits|requests|entries|cases|population|data|dataset|websites|subjects|participants|traffic|time|applications|observations)\b)/gi
+// Keep percentages of a baseline distinct from percentage increases.
+function comparisonInput(text) {
+  return text.replace(ordinalFraction,'1/$1 of ')
+    .replace(/\b([a-z]+)(domain|device|package|address|name) (?=match(?:ing|es)?\b|mapping\b)/gi,(phrase,a,b)=>
+      /^(?:vendor|customer|client|supplier|website|company|user|provider)$/i.test(a) ? a+'-'+b+' ' : phrase)
+    .replace(/\b(higher|lower|greater|smaller|larger)\s+\((\d+(?:\.\d+)?\s?%)\)\s+((?:[a-z-]+ ){0,3}(?:accuracy|rate|cost|consumption|latency|score|overhead|throughput|memory usage))(?= than\b)/gi,'$1 $3 ($2)')
+    .replace(/\bmid(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?= \d{4}\b)/g,'mid-$1')
+    .replace(/\b(?:no greater than|no more than|not more than|at most)\s+(\d+(?:\.\d+)?\s?%)\s+(more|higher|greater|less|lower)\s+than\b/gi,
+    (_,amount,direction)=>'at most '+amount+(/less|lower/i.test(direction)?' lower':' higher')+' than')
+}
+
+function comparisonRisk(source, result) {
+  for (const m of source.matchAll(/\b(\d+(?:\.\d+)?)\s*(%|percentage points?)\s+(higher|more|greater|less|lower)\s+than\b/gi)) {
+    const n=m[1].replace('.','\\.')
+    const magnitude=new RegExp('(?:^|[^0-9.])'+n+'\\s*'+(m[2]==='%'?'[%％]':'个?百分点'))
+    const value=magnitude.exec(result)
+    if (!value) return true
+    const around=result.slice(Math.max(0,value.index-30),value.index+value[0].length+12)
+    const direction=/less|lower/i.test(m[3]) ? /低|少|降|减|下调|缩短/ : /高|多|超出|增|上升|提升|上调/
+    if (!direction.test(around) || /(?:不超过|不高于|低于|高于)[^，。；]{1,12}的\s*$/.test(result.slice(Math.max(0,value.index-20),value.index+1))) return true
+  }
+  return false
+}
+
 function localInput(s) {
+  s=comparisonInput(s)
   // Preserve exact additional counts, conditions and quantifier scope.
   s=s.replace(/\b(?:instruments?|instrumenting) (?:the |our )?((?:application|source|byte|compiled|program) code)\b/gi,
       (phrase,code)=>/ing /i.test(phrase)?'adding instrumentation to '+code:'adds instrumentation to '+code)
     .replace(/\bin the dark about\b/gi,'unaware of')
-    .replace(/\b(supply|provide) ((?:\d+(?:\.\d+)?%|\[\d{5,}\]) of (?:[\w-]+ ){1,6})with ((?:a|an|the) [\w-]+)(?=\s|[.,;]|$)/gi,
+    .replace(/\b(supply|provide) ((?:\d+(?:\.\d+)?%|\[\d{5,}\]) of (?:(?:[\w-]+|\[\d{5,}\]) ){1,6})with ((?:a|an|the) [\w-]+)(?=\s|[.,;]|$)/gi,
       (_,verb,recipient,object)=>verb+' '+object+' to '+recipient.trim())
     .replace(/\bdrawing (?:a|an) ((?:uniformly )?random (?:sample|entry|record|element|subset|value))\b/gi,'selecting a $1')
   s=s.replace(/\bfor (\d+) more (epochs?|iterations?|rounds?|steps?|days?|hours?|minutes?|seconds?|trials?)\b(?! than)/gi,'for an additional $1 $2')
@@ -228,6 +261,13 @@ function localInput(s) {
 // A model that loses a typed literal falls back to protected translation.
 function restoreNames(original,translated) {
   const names = new Map()
+  // A single upper-case symbol is significant next to mathematical or
+  // type notation. Do not recase articles or ordinary letters in prose.
+  if (/\b(?:type|variable|node|object|matrix|vector|label)\s+[A-Z]\b/i.test(original)) {
+    for (const [,symbol] of original.matchAll(/\b(?:type|variable|node|object|matrix|vector|label)\s+([B-Z])\b/g)) {
+      if (!(new RegExp('\\b'+symbol.toLowerCase()+'\\b')).test(original)) names.set(symbol.toLowerCase(),symbol)
+    }
+  }
   for (let token of original.match(identifiers) || []) {
     token=token.replace(/\(\)$/,'')
     const key = token.toLowerCase()
@@ -237,15 +277,25 @@ function restoreNames(original,translated) {
   return translated.replace(/[A-Za-z][\w-]*(?:\.[A-Za-z_]\w*)*/g, t=>names.get(t.toLowerCase())||t)
 }
 
+// Compare the value together with its unit. "Mb/s" and "Mbps" are
+// equivalent, but a capital B denotes bytes, not bits.
+const measuredValue = /(?<![\w.])(\d+(?:[.,]\d+)*)\s?((?:[kKMGTPE]i?)[bB](?:\/s|ps)?|[kKMG]?pps|[kKMGT]?Hz|ms|ns|[μµ]s)(?![A-Za-z0-9_])/g
+function measurements(text) {
+  return [...text.normalize('NFKC').matchAll(measuredValue)].map(([,number,unit])=>
+    number.replace(/,(?=\d{3}(?:,|\.|$))/g,'')+unit.replace(/([bB])ps$/,'$1/s').replace(/^K(?=pps)/,'k')
+  ).sort().join('|')
+}
+
 function anchors(s) {
   const normal = s.normalize('NFKC').replace(/[–—−]/g,'-').replace(/[【】]/g,c=>c==='【'?'[':']')
-  const tokens=normal.match(/\[\s*\d+(?:\s*[,\-、]\s*\d+)*\s*\]|\d+(?:[.,]\d+)*\s?%|\d+\.\d+(?![\d.])|⟨[\p{L}\d._:-]+⟩/gu)||[]
+  const tokens=normal.match(/\[\s*\d+(?:\s*[,\-、]\s*\d+)*\s*\]|\d+(?:[.,]\d+)*\s?%|\d+\.\d+(?!\d|\.\d)|⟨[\p{L}\d._:-]+⟩/gu)||[]
   return tokens.map(t=>t.replace(/\s+/g,'').replace(/、/g,',')).sort().join('|')
 }
 
 function preferNatural(source,result) {
   if (!result || !/\p{Script=Han}/u.test(result) || clipped(source,result)) return false
-  if (anchors(source)!==anchors(result)) return false
+  if (comparisonRisk(source,result) || anchors(source)!==anchors(result) || measurements(source)!==measurements(result)) return false
+  if (/\bpasskeys?\b/i.test(source) && !/通行密钥/.test(result)) return false
   if (/\bunsafe (?:policies|policy)\b/.test(source) && !/\bunsafe\b/.test(result)) return false
   for (const match of source.matchAll(versionLabel)) {
     if (!isVersion(match[0])) continue
@@ -253,7 +303,7 @@ function preferNatural(source,result) {
   }
   // Detect untranslated stretches without requiring acronyms to turn Chinese.
   if (/\b(?:[a-z]{2,} ){4,}[a-z]{2,}\b/.test(result) && /\p{Script=Han}/u.test(result)) return false
-  if (/\b(?:never|cannot|not|without|neither|unless|no)\b/i.test(source) && !/[不无沒没未非否难免除缺禁拒]/.test(result)) return false
+  if (missingNegation(source,result)) return false
   for (const id of source.match(identifiers)||[]) {
     if (/^(?:NEVER|NOT|NO|AND|IF|OR|ALL|ONLY|MUST|CAN|THE|WITH|OF|TO|AS|IN|IS|ON|TABLE|FIGURE|DO|IT|WE|BE|AN)$/.test(id)) continue
     if (/^[A-Z]{4,}$/.test(id) && /\b[A-Z]{4,} [A-Z]{4,}\b/.test(source)) continue
@@ -272,12 +322,40 @@ function subjectHints(text) {
     packages:/\b(?:package manager|dependencies|call graph|npm|software package|package versions?|dependency graph)\b/i.test(text),
     malware:/\b(?:malware|malicious (?:sample|executable|file)|antivirus|binaries|obfuscated executable)\b/i.test(text),
     immersive:/\b(?:virtual reality|augmented reality|VR|AR headset|head-mounted display)\b/i.test(text),
-    rust:/\b(?:Rust|rustc|borrow checker|cargo build|unsafe impl|FFI)\b/.test(text),
+    rust:/\b(?:Rust|rustc|borrow checker|cargo build|unsafe (?:impl|keyword|trait)|FFI)\b/.test(text),
     network:/\b(?:DNS|name server|domain name|recursive resolver|CNAME)\b/i.test(text)
   }
 }
 
 function refine(source, result, hints) {
+  result=repairTerms(source,result,hints.topics)
+  if (/\b(?:interviews?|qualitative|inter[- ]coder|researchers?|open coding|coding scheme)\b/i.test(source) &&
+      !/\b(?:jobs?|job seekers?|employers?|candidates?|hiring)\b/i.test(source)) {
+    if (/\b(?:interview guide|interview coding|semi-structured interview|interview study|interview transcript)\b/i.test(source)) {
+      result=result.replace(/面试指南|面试提纲/g,'访谈提纲').replace(/面试(?=编码|研究|记录)/g,'访谈')
+    }
+    if (/\btranscripts?\b/i.test(source) && !/\b(?:grade|academic|students?|course|school)\b/i.test(source)) result=result.replaceAll('成绩单','转录稿')
+  }
+  if (/\b(?:package-level|package manager|npm|software packages?|dependency tree|transitive dependenc\w+)\b/i.test(source) && !/\b(?:shipping|postal|mail|delivery|warehouse|physical package)\b/i.test(source)) {
+    result=result.replace(/包裹|包装级/g,m=>m==='包裹'?'软件包':'包级')
+    if (/\bhops?\b/i.test(source)) result=result.replace(/跳跃/g,'跳数')
+  }
+  if (/\b(?:\d+|k)[- ]fold cross[- ]validation\b/i.test(source)) result=result.replace(/(\d+|[kK])\s*倍(?:的)?交叉验证/g,'$1 折交叉验证')
+  if (/\bone[- ]hot encod\w*/i.test(source)) result=result.replace(/单一热编码|单热(?:点)?编码/g,'独热编码')
+  if (/\bcookies? jar\b/i.test(source) && /\b(?:http|web|browser|tracking|session)\b/i.test(source)) result=result.replace(/饼干罐|曲奇罐/g,'Cookie 存储区')
+  if (/\bdata controllers?\b/i.test(source) && /\b(?:privacy|personal|consent|protection|GDPR|minimization)\b/i.test(source)) result=result.replaceAll('数据控制器','数据控制者')
+  if (/\bprepared statements?\b/i.test(source) && /\b(?:SQL|query|database|injection)\b/i.test(source)) result=result.replaceAll('准备好的语句','预编译语句')
+  if (/\bvantage points?\b/i.test(source) && /\b(?:network|DNS|vulnerabilit\w+|updates?|monitoring|observations?|measurement)\b/i.test(source)) result=result.replaceAll('有利位置','观测点')
+  if (/\b(?:memory|pointer|alias|mutable|Rust|ownership|lifetime|temporal safety|heap|allocated)\w*\b/i.test(source)) {
+    if (/\b(?:multiple|double) drops?\b/i.test(source)) result=result.replace(/多次下降|多个下降/g,'多次释放')
+    if (/\b(?:stack memory|stack (?:or|and) heap)\b/i.test(source)) result=result.replace(/堆栈内存/g,'栈内存')
+    if (/\b(?:deallocat\w+|freed)\b/i.test(source)) result=result.replace(/解除(?:分配)?后使用/g,'释放后使用')
+    if (/\b(?:pointer|dereferenc\w*)\b/i.test(source)) result=result.replace(/指针取消引用/g,'指针解引用')
+  }
+  if (/\b(?:models?|classification|feature|detection|training|classifier|machine learning)\b/i.test(source)) {
+    if (/\bfeatures?\b/i.test(source)) result=result.replace(/要素类/g,'特征类别')
+    if (/\bepochs?\b/i.test(source)) result=result.replace(/\bepochs?\b/gi,'训练轮次').replaceAll('纪元','训练轮次')
+  }
   for (const [en,[from,to]] of Object.entries(natural)) {
     if (source.toLowerCase().includes(en)) result = result.replaceAll(from,to)
   }
@@ -287,7 +365,7 @@ function refine(source, result, hints) {
   if (/\bon every path\b/i.test(source)) result = result.replaceAll('每条道路','每条路径')
   if (/\banaly[sz]er\b/i.test(source)) result = result.replaceAll('分析仪','分析器')
   if (/\bdetector\b/i.test(source)) result = result.replaceAll('探测器','检测器')
-  if (/\b(?:access|security|authorization|fallback) polic(?:y|ies)\b/i.test(source)) result = result.replaceAll('政策','策略')
+  if (/\b(?:access|security|authorization|fallback) polic(?:y|ies)\b/i.test(source)) result = result.replace(/(访问|安全|授权|回退|后备)政策/g,'$1策略')
   if (/\bstores?\b/i.test(source) && /\b(?:states?|tokens?|records?|approvals?|async|turn|agents?|M|data|keys?|bindings?|channels?|replay|calls?|pending|SDKs?|pending_M)\b/i.test(source)) result = result.replace(/商店|店铺/g,'存储')
   if (/\bharness(?:es)?\b/i.test(source) && /\b(?:AI|LLM|security|agent|SDK|code|coding|CLI|audit|tool|test|open-source|frameworks?|compromised|mainstream|check|permission|D[1-4]|disclosure|guard|RQ[1-9])\b/i.test(source)) result = result.replace(/线束|马具/g,'运行框架')
   if (/\bseams?\b/i.test(source) && /\b(?:control|approval|security|failures?|D[1-9]|defects?|partitioning|breakdown|ablation|RQ[1-9])\b/i.test(source)) result = result.replace(/接缝/g,'失效环节')
@@ -313,15 +391,16 @@ function refine(source, result, hints) {
   if (/\bdenials?\b/i.test(source) && /\b(?:approv\w+|allow|guards?|permission)\b/i.test(source)) result = result.replaceAll('否认','拒绝')
   // Context gates keep a technical sense out of unrelated prose.
   if (/\b(?:classifiers?|classification|feature (?:vectors?|extraction|importance)|training (?:data|set|samples?)|malware|ML|dataset|entropy|predictors?)\b/i.test(source)) {
-    if (/\bfeatures?\b/i.test(source)) result = result.replace(/功能|特色/g,'特征')
+    if (/\bfeatures?\b/i.test(source) && !/\b(?:product|browser|security|usability|application|software|user-facing|app|new) features?\b|\bfunctionality\b/i.test(source)) result = result.replace(/功能|特色/g,'特征')
     if (/\bsamples?\b/i.test(source)) result = result.replaceAll('样品','样本')
     if (/\bclass(?:es)?\b/i.test(source)) result = result.replace(/班级|课程/g,'类别')
-    if (/\bfamil(?:y|ies)\b/i.test(source) && /\b(?:malware|malicious|classification|binary|grayware|viruses)\b/i.test(source)) result = result.replace(/家庭|家人/g,'家族')
+    if (/\bfamil(?:y|ies)\b/i.test(source) && /\b(?:malware|malicious|classification|binary|grayware|viruses)\b/i.test(source) && !/\b(?:family members?|households?|relatives|parents?|children|siblings?)\b/i.test(source)) result = result.replace(/家庭|家人/g,'家族')
   }
   if (/\b(?:binary|malware|executable|unpack\w*|packer|obfuscat\w*|feature importance)\b/i.test(source) && !/\b(?:boxes|delivery|shipping|cargo|images?|tensor|compression)\b/i.test(source)) {
     if (/\bpacking\b/i.test(source)) result = result.replaceAll('包装','加壳')
     if (/\bbinary and \w+ classification\b/i.test(source)) result=result.replaceAll('二进制和','二分类和')
   }
+  if (/\b(?:docker|container|virtual machine|firmware|disk|OS|boot|operating system) images?\b/i.test(source)) result=result.replace(/(Docker|容器|虚拟机|固件|磁盘|系统|操作系统|启动)\s*图像/gi,'$1镜像')
   if (hints.immersive && /\bheadsets?\b/i.test(source) && !/\b(?:audio|microphone|headphones?)\b/i.test(source)) result=result.replace(/头戴式耳机|耳机/g,'头显')
   if (hints.interviews) {
     if (/\btranscripts?\b/i.test(source) && !/\b(?:grade|transcript of records|students?|academic records)\b/i.test(source)) result=result.replaceAll('成绩单','转录稿')
@@ -343,7 +422,7 @@ function refine(source, result, hints) {
   if (/\b(?:adversar(?:y|ies)|attackers?)\b/i.test(source) && /\b(?:account|attack|threat|victim|password|sensor|input|secure|authentication|privacy|malicious)\w*\b/i.test(source)) result=result.replace(/对手|敌人/g,'攻击者')
   if (/\b(?:authentication|verification|password|login)\b/i.test(source) && /\bchallenge\b/i.test(source) && !/\b(?:main|challenge of|key challenge)\b/i.test(source)) result=result.replace(/触发(?:给定的)?挑战/g,'触发额外验证')
   if (/\bcandidates?\b/i.test(source) && /\b(?:passwords?|keys?|samples?|keystrokes?|trajectory|prediction|tokens?|strings?)\b/i.test(source)) result=result.replace(/候选人|候选者/g,'候选项')
-  if (/\b(?:study|results?|analysis|paper|model)\b/i.test(source)) result=result.replace(/显着/g,'显著')
+  result=result.replace(/显着(?=性|差异|提高|降低|影响|地)/g,'显著')
   if (/\bet al\.\s*(?:\[\d|[a-z])/.test(source)) {
     result=result.replace(/(等人(?:的(?:一项)?(?:方法|研究|工作))?)。\s*(?=\[|[一-龥])/g,'$1')
   }
@@ -392,11 +471,42 @@ function refine(source, result, hints) {
   }
   if (/\b(?:browser|extension|app|application) store\b/i.test(source)) result=result.replace(/(扩展|应用程序|应用)存储(?!空间|系统|接口|区)/g,'$1商店')
   if (hints.rust) {
+    result=result.replace(/(?:不安全的?|非安全的?)\s*Rust/g,'unsafe Rust').replace(/不安全(?:的)?关键字/g,'unsafe 关键字')
+    if (/\bfunctions?\b/i.test(source)) result=result.replace(/([“"]?(?:unsafe|不安全)[”"]?)\s*功能/g,'$1 函数')
     result=result.replace(/板条箱|木箱/g,'crate')
     if (/\bunsafe\b/.test(source)) result=result.replace(/不安全(?:的)?(?=代码|块|函数|策略|政策|操作)/g,' unsafe ').replace(/unsafe 政策/g,'unsafe 代码使用规范').trim()
   }
-  if (/\b(?:malware|backdoor|trojan|poisoning|classifier|antivirus)\b/i.test(source) && /\bfamily[- ]targeted\b/i.test(source)) {
-    result=result.replace(/家庭目标|针对家庭的/g,'针对特定家族的').replaceAll('家庭攻击','家族定向攻击')
+  if (/\b(?:instrumentation|instrumented)\b/i.test(source) &&
+      /\b(?:API|code|program|runtime|compiler|method|trace|tracing|test pages?|JavaScript|bytecode|binary|kernel|software|hook|browser|execution|library|build|static analysis|dynamic analysis)\b/i.test(source) &&
+      !/\b(?:laboratory|scientific instruments?|musical|medical|optical|sensors?|measurement equipment)\b/i.test(source)) {
+    result=result.replace(/(?:仪器仪表|仪表化|仪器化|仪器)(?!设备|测量|制造)/g,'插桩')
+  }
+  if (/\bfunction[-‐‑– ]level\b/i.test(source) && /\b(?:code|library|functions?|static|dynamic|analysis|software|package|call|dependenc\w+|patch|vulnerab\w+)\b/i.test(source)) {
+    result=result.replace(/(?:职能|功能)(?:层面|级别|级)/g,'函数级')
+  }
+  if (/\b(?:malware|backdoor|trojan|poisoning|classifier|antivirus)\b/i.test(source) &&
+      /\bfamily[-‐‑– ]targeted\b/i.test(source) && !/\b(?:households?|parents?|children|family members?)\b/i.test(source)) {
+    result=result.replace(/(?:家庭|家族)\s*[-‐‑–]?\s*(?:定向|目标)(?=攻击)/g,'家族定向')
+      .replace(/家庭目标|针对家庭的/g,'针对特定家族的').replaceAll('家庭攻击','家族定向攻击')
+  }
+  if (/\bexfiltration\b/i.test(source) && /\b(?:data|dns|detection|network|attack|malware|traffic|information|sensitive|protocol)\b/i.test(source)) {
+    result=result.replace(/(?:数据)?渗出/g,'数据外传')
+  }
+  if (/\bground[-‐‑– ]truth\b/i.test(source) &&
+      /\b(?:training|samples?|classification|classifier|labels?|evaluation|benchmarks?|datasets?|detector|annotation|accuracy|validation)\b/i.test(source)) {
+    result=result.replace(/地面实况|地面真相|地面真实情况|基本事实/g,'真实标注')
+  }
+  if (/\b(?:malware|antivirus|classifier|training|labels?|backdoor|neural network|dataset|model accuracy)\b/i.test(source)) {
+    if (/\b(?:training|trained)\b/i.test(source) && !/\b(?:user|participant|employee|staff|security awareness) training\b/i.test(source)) {
+      result=result.replace(/模型培训|对模型进行培训/g,'模型训练').replace(/培训(?=集|样本|数据|模型|过程|轮次|阶段)/g,'训练')
+    }
+    if (/\b(?:poisoning|poisoned)\b/i.test(source)) result=result.replace(/(数据|模型)中毒/g,'$1投毒').replace(/中毒(?=率|样本|模型)/g,'投毒')
+  }
+  if (/\b(?:packages?|dependencies|library|binaries|binary|vulnerabilit\w+|source code|firmware)\b/i.test(source)) {
+    if (/\b(?:vulnerable code|vulnerable version|vulnerable package|vulnerable library)\b/i.test(source)) {
+      result=result.replace(/(?:易受攻击|脆弱)的(?=代码|版本|软件包|库)/g,'存在漏洞的')
+    }
+    if (/\b(?:patched|unpatched|patching|patches)\b/i.test(source)) result=result.replace(/修补程序补丁/g,'补丁').replace(/贴片(?=程序|管理|版本)/g,'补丁')
   }
   if (/\b(?:trigger|model|network|training|classifier)\w*\b/i.test(source) && /\bpoisoned\b/i.test(source)) result=result.replace(/因(.{1,18})而投毒/g,'因$1而被投毒')
   if (/\b(?:undetected|unnoticed)\s+until\b/i.test(source)) result=result.replace(/直到([^。；]{1,70})之前才被/g,'直到$1才被')
@@ -406,7 +516,6 @@ function refine(source, result, hints) {
     result=result.replace(/提供([\u4e00-\u9fff]{2,26})的\s*(\d+(?:\.\d+)?%)\s*的?([\u4e00-\u9fff]{1,8})(?=[。；，]|$)/g,
       (whole,recipient,rate,object)=>rate===share[1] ? '为 '+rate+' 的'+recipient+'提供'+object : whole)
   }
-  if (/\bground[- ]truth\b/i.test(source) && /\b(?:data|training|samples?|classification|classifier|labels?|evaluation|benchmark)\b/i.test(source)) result=result.replace(/地面实况|地面真相|地面真实情况/g,'真实标注')
   if (/\b(?:application|source|program|compiled) code\b/i.test(source) && /\binstrument(?:s|ing|ation)?\b/i.test(source)) result=result.replace(/(?:添加|增加)?(?:仪器仪表|仪表|检测仪器)/g,'插桩').replace(/(?:添加|增加)了?检测(?!到|结果|器)/g,'进行了插桩')
   if (/\b(?:dataset|sample|population|survey|queries|identification|records|privacy|census|data)\b/i.test(source)) {
     if (/\bre-?identified\b/i.test(source)) result=result.replace(/重新确定|重新鉴定/g,'重新识别')
@@ -442,15 +551,18 @@ const tableDivider = text => {
       !/[`$\\]/.test(text) && numericRun.test(text)) return numericRun
   return null
 }
+const droppedTail = (src,dst) =>
+  /[:：]\s*[“‘"']?\s*$/u.test(dst) && /:\s*[“‘"']?[^:]{18,}$/u.test(src.trim())
 const clipped = (src,dst) => {
+  if (droppedTail(src,dst)) return true
   const words = src.match(/[a-zA-Z]{2,}/g)?.length || 0
   const han = dst.match(/\p{Script=Han}/gu)?.length || 0
   return words >= 12 && han < words*0.55 && dst.length < src.length*0.40
 }
 
-function parts(text, limit = 650, local = true, source = 'en', target = 'zh', technical = true) {
+function parts(text, limit = 650, local = true, source = 'en', target = 'zh', technical = true, topics) {
   const useTerms = local && technical && source === 'en' && target === 'zh'
-  const hints = useTerms ? subjectHints(text) : null
+  const hints = useTerms ? {...subjectHints(text),topics} : null
   const saved = []
   function mask(s,translation) {
     saved.push([s, translation])
@@ -461,9 +573,22 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
     isDerivation(para) ? mask(para,para) : para.replace(protectedText,s=>mask(s,s))
   ).join('')
   if (useTerms) {
+    // Keep labels and multi-part proper names intact through both passes.
+    masked=masked.replace(/\b(?:[A-Z][a-z]+-){2,}[A-Z][a-z]+\b|\b[A-Z]\d{2,4}\s*\([A-Z][a-z]+,\s*[A-Z][a-z]+(?: [A-Z][a-z]+)?\)/g,
+      token=>lookupTerm(token) ? token : mask(token,token))
+  }
+  if (useTerms && /\b(?:software|tool|toolkit|library|framework|release|project)\b/i.test(text)) {
+    masked=masked.replace(/[“"]([A-Z][\w -]{2,50})[”"](?= \[\d{5,}\])/g,label=>mask(label,label))
+  }
+  const protectedCount=saved.length
+  if (useTerms) {
+    if (/\b(?:precision|PRC|ROC|FPR|F1|AUC)\b/.test(text) && !/\brecall (?:that|how|from)\b/i.test(text)) {
+      masked=masked.replace(/\bRecall(?= [A-Z])/g,s=>mask(s,'召回率'))
+    }
     if (!hints.rust) masked=masked.replace(/\bunsafe(?= (?:policies|policy)\b)/g,t=>mask(t,t))
     if (hints.rust) masked = masked.replace(/\bunsafe\b(?=\s+(?:polic(?:y|ies)|code|blocks?|impl|functions?|traits?))/g,t=>mask(t,t))
-    masked = masked.replace(/⟨[\p{L}\d._:-]{1,32}⟩|(?<![\w\[])\d+(?:[.,]\d+)*\s?%|(?<![\w.])\d+(?:[.,]\d+)*\s?(?:[KMGT]i?B|kHz|MHz|GHz|Mbps|Gbps|ms|ns|μs)\b/g,part=>mask(part,part))
+    masked = masked.replace(/⟨[\p{L}\d._:-]{1,32}⟩|(?<![\w\[])\d+(?:[.,]\d+)*\s?%/g,part=>mask(part,part))
+    masked = masked.replace(measuredValue,part=>mask(part,part))
     // PDF math alphabets often make short English clauses pass through
     // untranslated. Treat a variable and its immediate subscript as a unit.
     masked = masked.replace(/[\u{1D400}-\u{1D7FF}]+(?:[_^]?[a-zA-Z0-9]+)?/gu,v=>mask(v,v))
@@ -529,7 +654,7 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
     const fields = []
     for (const noun of m.slice(2)) {
       const phrase = noun.trim()
-      const value = variants.get(phrase.toLowerCase()) || await engine.translate(phrase)
+      const value = lookupTerm(phrase) || await engine.translate(phrase)
       if (!value) return chinese
       fields.push(restoreNames(phrase,value.trim().replace(/[。.]+$/,'')))
     }
@@ -539,10 +664,46 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
     input, original:restore(input, false), notation:useTerms && isDerivation(restore(input,false)),
     async translate(engine) {
       const original = restore(input,false)
-      const heading = useTerms && (academicHeading(original) || variants.get(original.toLowerCase()))
+      const heading = useTerms && (academicHeading(original) || lookupTerm(original))
       if (heading) return heading
       if (useTerms && isDerivation(original)) return original
       if (!/\p{L}/u.test(input)) return tidy(restore(input))
+      const ids = s => [...s.matchAll(marker)].map(m=>m[1]).sort().join(',')
+      // Give the local translation model natural syntax and a glossary,
+      // not the Chrome engine's rewritten prose or its noun placeholders.
+      // Retry with protected identifiers only if the first pass lost anchors.
+      if (engine.localModel && local && source==='en' && target==='zh' && !tableDivider(original)) {
+        let attempted
+        for (const strict of [false,true]) {
+          const prompt=input.replace(marker,(token,i)=>{
+            const index=i-10001
+            const pair=saved[index]
+            if (!pair || index<protectedCount || (strict && pair[0]===pair[1])) return token
+            return pair[0]
+          })
+          if (!/[a-z]{2,}/i.test(prompt) || prompt.length>2400 || /<\|[^<>]*\|>/.test(prompt)) break
+          if (attempted===prompt) break
+          attempted=prompt
+          const raw=await engine.localModel(comparisonInput(prompt),topics)
+          if (!raw) break
+          if (ids(prompt)!==ids(raw)) continue
+          // Rejoin soft identifiers for word sense checks after a retry.
+          // Leave TeX, code, URLs and citations outside all replacements.
+          const unpin=s=>s.replace(marker,(token,i)=>i-10001>=protectedCount ? saved[i-10001]?.[0] ?? token : token)
+          const prose=unpin(prompt)
+          const translated=restoreNames(prose,unpin(raw.trim()))
+          const text=useTerms ? repairTerms(prose,translated,topics) : translated
+          const result=tidy(restore(text))
+          if (!/\p{Script=Han}/u.test(result) || clipped(original,result) || /([^\s]{8,50})\1{3}/u.test(text)) continue
+          if (anchors(original)!==anchors(result)) continue
+          if (review(original,result).some(flag=>flag==='数字或百分比'||flag==='数值与单位'||flag==='否定条件'||flag==='目的与困难的关系' || flag==='必要条件' || flag==='部分与全部的区别' || flag==='相对增幅、降幅或百分点' || flag==='否定的适用范围')) continue
+          if ((original.match(identifiers)||[]).some(name=>
+            /[a-z][A-Z]|_\w|\w\(\)|[A-Z]\d/.test(name) && !result.includes(name) &&
+            !(name.endsWith('s') && result.includes(name.slice(0,-1))))) continue
+          return result
+        }
+        engine.fallback()
+      }
       // Keep a list of dataset/method identifiers out of the model's
       // prose decoder. Otherwise two identifiers differing by a digit can
       // be collapsed into one, even when other numbers are correct.
@@ -586,7 +747,6 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
         }
         return cells.join(' | ')
       }
-      const ids = s => [...s.matchAll(marker)].map(m=>m[1]).sort().join(',')
       const finish = s => tidy(useTerms ? refine(original,restoreNames(original,s),hints) : s)
       // Technical prose competes with marker-heavy input for word order.
       // Never expose TeX, URLs or inline code to the plain-prose pass.
@@ -606,7 +766,7 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
           }
         }
       }
-      if (useTerms && input!==original && original.length>=38 && original.length<=900 && !hard.test(original) && /[a-z]{3,}/.test(original)) {
+      if (useTerms && input!==original && original.length>=19 && original.length<=900 && !hard.test(original) && /[a-z]{3,}/.test(original)) {
         const direct = finish(await engine.translate(localInput(original)))
         if (preferNatural(original,direct)) return guardRoles(original,direct.replace(/\[[\d\s、,–-]+\]/g, r=>r.replaceAll('、',', ')),engine)
       }
@@ -615,8 +775,8 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
       if (!local) throw Error('精译中的公式或引用标记不完整，请缩小选区，或使用本机翻译。')
       // Recover on smaller units first. Only fall back to disconnected
       // phrases if no intact sentence or clause can be recovered.
-      if (useTerms && original.length > 80 && !/[`$\\]/.test(original)) {
-        const pieces = original.split(/(?<=[.!?;:])\s+(?=[A-Za-z0-9“])/)
+      if (useTerms && (original.length > 80 || droppedTail(original,result)) && !/[`$\\]/.test(original)) {
+        const pieces = original.split(/(?<=[.!?;:])\s+(?=[A-Za-z0-9“‘"'])/)
         if (pieces.length>1 && pieces.length<=12) {
           const translated=[]
           for(const piece of pieces) {
@@ -645,8 +805,14 @@ function review(source, result, from = 'en', to = 'zh') {
   const flags = []
   // Compare magnitudes in base units without rewriting either sentence.
   const powers={thousand:3,million:6,billion:9,trillion:12,千:3,万:4,亿:8,万亿:12}
+  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
   const values = s => s.normalize('NFKC')
-    .replace(/[–—−]/g,'-').replace(/(?<=\d)-(?=\d)/g,' ')
+    .replace(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?=\s+(?:(?:[12]?\d|3[01])(?:st|nd|rd|th)?(?:\s+of|,)?\s+)?(?:19|20)\d{2}\b)/g,
+      (_,m)=>String(months.indexOf(m.slice(0,3))+1))
+    .replace(ordinalFraction,'1/$1 of ').replace(/(\d+)\s*分之\s*[一1]/g,'1/$1')
+    .replace(/[–—−]/g,'-').replace(/(?<=[\d%])-(?=\d)/g,' ')
+    .replace(/(\d+(?:\.\d+)?)([KMB])(?=\s+(?:users?|downloads?|records?|samples?|devices?|requests?|visits?|accounts?|entries|participants?|websites?|events?|MAU|DAU|IPs?|packets?|addresses|installations?)\b)/g,
+      (_,n,u)=>String(Number(n+'e'+({K:3,M:6,B:9})[u])))
     .replace(/(?<=\d),(?=\d{3}(?!\d))/g,'')
     .replace(/(\d+(?:\.\d+)?)\s*(thousand\b|million\b|billion\b|trillion\b|万亿|亿|万|千(?!米|克|瓦))/gi,
       (_,n,u)=>String(Number(n+'e'+powers[u.toLowerCase()])))
@@ -669,15 +835,26 @@ function review(source, result, from = 'en', to = 'zh') {
     return false
   })
   if (missing || extra) flags.push('数字或百分比')
+  if (measurements(source)!==measurements(result)) flags.push('数值与单位')
   if (from !== 'en' || !to.startsWith('zh')) return flags
   if (/\bunsafe (?:policies|policy|block|function|impl|trait)\b/i.test(source) && !/\bunsafe\b/i.test(result)) flags.push('unsafe 的具体含义')
   if (/\b(?:cannot|not|none)\b.*\bprotect\b.+\b(?:from|against)\b/i.test(source) && !/抵御|免受|防止|防范|防御.+(?:对|针对)/.test(result)) flags.push('保护对象与威胁的关系')
   if (/\b(?:supply|provide)\s+\d+(?:\.\d+)?% of\b/i.test(source) && !/\d+(?:\.\d+)?%\s*的?(?:受影响|目标|设备|用户|样本|参与)/.test(result)) flags.push('百分比对应的对象')
+  if (comparisonRisk(source,result)) flags.push('相对增幅、降幅或百分点')
   if (clipped(source,result)) flags.push('可能漏译的内容')
-  if (/\b(?:no|never|not|cannot|neither|without|unless)\b|n['’]t\b/i.test(source)
-      && !/[不无没未非否难免除缺禁拒]/.test(result)) flags.push('否定条件')
+  if (missingNegation(source,result)) flags.push('否定条件')
+  if (/\b(?:may|might|could|possibly|potentially)\b/i.test(source) && /\b(?:always|definitely|certainly)\b/i.test(source)===false &&
+      /一定会|肯定会|必然会|必定/.test(result)) flags.push('不确定性')
+  if (/\bonly(?:\s+[\w'-]+){0,9}\s+if\b/i.test(source) && !/只有|唯有|仅当|才|仅在|仅限|前提|必须|除非/.test(result)) flags.push('必要条件')
+  if (/\bnot (?:all|every)\b/i.test(source) && /(?:都不|全不|均未|均不)/.test(result) && !/并非|不全|不都|未必|不是每/.test(result)) flags.push('部分与全部的区别')
+  if (/\b(?:did not|do not|never|failed to) (?:find|observe|show|detect|identify|see)\b.*\b(?:suggest\w*|indicat\w*|show\w*)\b/i.test(source) &&
+      /(?:未|没)[^。]{1,45}[，,](?:这)?(?:表明|说明|意味着|显示)(?!不|未|没|并不)/.test(result)) flags.push('否定的适用范围')
+  if (/\bonly\b.{1,55}\bare (?:classified|marked|identified|selected|treated|included|detected)\b/i.test(source) &&
+      /仅通过|只有通过/.test(result)) flags.push('仅限的对象')
+  if (/\bpasskeys?\b/i.test(source) && !/通行密钥|passkey/i.test(result)) flags.push('通行密钥与密码')
+  if (/\b(?:gaps?|barriers?|challenges?|obstacles?|difficulties) (?:remain |persist )?(?:to|in) \w+/i.test(source) && /(?:缺口|障碍|困难|挑战)[，,]\s*以(?:便|防|阻|实|达)/.test(result)) flags.push('目的与困难的关系')
   if (/\boutside\b/i.test(source) && /不在[^。；]*之外/.test(result)) flags.push('适用范围')
   return flags
 }
 
-if (typeof module !== 'undefined') module.exports = {parts, cleanPDF, review, terms}
+if (typeof module !== 'undefined') module.exports = {parts, documentTopics, cleanPDF, review, terms, lookupTerm, termMatches, acronyms}

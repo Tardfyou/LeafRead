@@ -82,7 +82,7 @@
   const panel = $('panel'), scroll = $('scroll')
   let current, request, output = [], drag, origin, selectedTimer, manualPosition
   let enabled = true
-  const prefs = {auto:true,target:'zh',compare:false}
+  const prefs = {auto:true,target:'zh',compare:false,hyMt:false}
   const ready = chrome.storage.local.get(prefs).then(values=>{
     Object.assign(prefs,values)
     setCompare(prefs.compare)
@@ -92,7 +92,7 @@
     if (area !== 'local') return
     for (const key of Object.keys(prefs)) if (changes[key]) prefs[key] = changes[key].newValue
     if (changes.compare) setCompare(prefs.compare)
-    if (changes.reviewMemory && current) close()
+    if ((changes.reviewMemory || changes.hyMt) && current) close()
     if (changes.sites && !project && !desk) {
       const contains = list => list?.includes(location.protocol+'//*/*') ||
         list?.includes(location.protocol+'//'+location.hostname+'/*')
@@ -203,9 +203,9 @@
       row.classList.add('reviewed')
       row.title = '此段来自已导入的本机校订稿'
     }
-    if (flags.length) {
+    if (flags.length || block.fallback) {
       const note = document.createElement('aside')
-      note.textContent = '请核实' + flags.join('和')
+      note.textContent = [block.fallback,flags.length ? '请核实'+flags.join('和') : ''].filter(Boolean).join(' · ')
       row.className = 'check'
       row.append(note)
     }
@@ -268,7 +268,7 @@
         : '没有找到可阅读的正文，请直接划选页面文字。')
       return
     }
-    const name = cloud ? 'DeepSeek' : '本机'
+    let name = cloud ? 'DeepSeek' : '本机'
     progress('正在识别语言…')
     try {
       const plan = await planTranslation({...item,reverse},$('from').value,$('to').value,cloud,signal)
@@ -284,12 +284,16 @@
         message('原文已是'+languageNames[target]+'，请在上方切换译文语言。')
         return
       }
+      const model = !cloud && prefs.hyMt && target==='zh' && blocks.some(b=>b.from==='en' && !b.corrected)
+        ? {fallbacks:0,offline:false} : null
+      if (model) name='本机精译'
       $('fine').disabled = cloud
       const failures = new Map()
       for (const block of blocks) {
         signal.throwIfAborted()
         progress(name+' · '+(output.length+1)+' / '+blocks.length)
-        const engine = engineFor(block.from,target,block.technical,cloud,signal,progress)
+        const engine = engineFor(block.from,target,block.technical,cloud,signal,progress,model)
+        const previous=model?.fallbacks
         let result
         try {
           if (!block.from) throw Error('此段语言暂不支持')
@@ -309,6 +313,9 @@
           output.push(null)
           continue
         }
+        if (model && previous!==model.fallbacks) {
+          block.fallback = model.offline ? '本机模型不可用，已用 Chrome 翻译' : '本机精译未通过核对，已用 Chrome 翻译'
+        }
         output.push(result)
         addRow(block,result,target)
         $('bar').style.width = output.length/blocks.length*100+'%'
@@ -321,6 +328,7 @@
       } else {
         const count = blocks.filter(block=>block.corrected).length
         status(count === blocks.length ? '本机校订 · 已完成' : count ? '本机 · '+count+' 处校订' : name+' · 已完成')
+        if (model?.fallbacks) status('已完成 · '+model.fallbacks+' 段改用 Chrome')
         $('copy').disabled = !output.length
       }
     } catch (e) {
@@ -377,7 +385,7 @@
       const span = node.closest('span')
       if (layer && span) {
         const text = layerText(layer,span)
-        if (text) return {text,label:'PDF 段落',paper:true}
+        if (text) return {text,label:'PDF 段落',paper:true,topics:pdfTopics(layer)}
       }
       const line = node.closest('.cm-line')
       if (line?.innerText.trim()) return {text:line.innerText.trim(),label:'LaTeX 当前行',paper:true}

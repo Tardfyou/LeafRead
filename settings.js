@@ -51,3 +51,42 @@ forget.onclick = async () => {
   await chrome.storage.local.remove('reviewMemory')
   showMemory(null)
 }
+
+const enableLocal=document.getElementById('enableLocal')
+const disableLocal=document.getElementById('disableLocal')
+const localState=document.getElementById('localState')
+const localPermission='http://127.0.0.1/*'
+document.getElementById('launchLocal').textContent =
+  'OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 OLLAMA_ORIGINS=chrome-extension://'+chrome.runtime.id+' ollama serve'
+function showLocal(active) {
+  enableLocal.disabled=active
+  disableLocal.disabled=!active
+  localState.textContent=active?'已启用。划选英文即可使用。':'未启用。使用 Chrome 本机翻译。'
+}
+async function dropModelPermission() {
+  const {sites=[]}=await chrome.storage.local.get('sites')
+  if (!sites.includes(localPermission) && !sites.includes('http://*/*')) {
+    await chrome.permissions.remove({origins:[localPermission]})
+  }
+}
+chrome.storage.local.get('hyMt').then(({hyMt})=>showLocal(!!hyMt))
+enableLocal.onclick=async ()=>{
+  enableLocal.disabled=true
+  localState.textContent='正在检查本机模型…'
+  try {
+    if (!await chrome.permissions.request({origins:[localPermission]})) throw Error('未授权访问本机 Ollama。')
+    const reply=await askLocalModel({action:'check'},new AbortController().signal)
+    if (!reply.ready) throw Error('模型未就绪。')
+    await chrome.storage.local.set({hyMt:true})
+    showLocal(true)
+  } catch (e) {
+    await dropModelPermission().catch(()=>{})
+    showLocal(false)
+    localState.textContent=e.message+' 仍使用 Chrome 本机翻译。'
+  }
+}
+disableLocal.onclick=async ()=>{
+  await chrome.storage.local.remove('hyMt')
+  showLocal(false)
+  await dropModelPermission().catch(()=>{localState.textContent='本机精译已关闭，可在扩展详情检查本机访问权限。'})
+}

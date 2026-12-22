@@ -14,6 +14,8 @@ button:hover{filter:brightness(.95)}
 button:disabled{opacity:.5;cursor:default}
 #memory{display:flex;gap:9px;flex-wrap:wrap}
 strong{font-size:17px}p{margin:8px 0 14px}small{display:block;margin-top:24px;color:#506860}
+details{margin-bottom:14px}summary{cursor:pointer;color:#087950}pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;background:#f2f7f5;padding:12px;border-radius:8px;color:#24483b;font:13px/1.6 monospace}
+#enableLocal:not(:disabled){background:#087950;color:white;border-color:#087950}
 </style>
 <main>
 <b>LeafRead</b><h1>翻译设置</h1>
@@ -25,10 +27,19 @@ strong{font-size:17px}p{margin:8px 0 14px}small{display:block;margin-top:24px;co
 <input type="file" id="file" accept=".html" hidden>
 <output id="count" role="status"></output>
 <hr>
+<strong>本机精译 · Hy-MT3 7B</strong>
+<p>开启后，英译简中会优先用这台电脑上的 Ollama。仅把待译文本和匹配的术语送到本机 127.0.0.1:11434。模型不可用或译文未通过核对时改用 Chrome，并在译文上方标注。</p>
+<details><summary>如何准备本机模型</summary>
+<p>需要 Ollama 和 <code>leafread-hymt3:7b</code> 模型。安装方法见仓库 README。若提示拒绝连接，请先退出正在运行的 Ollama，再在 macOS 或 Linux 终端运行下方命令。仅允许这份扩展连接，不要把通配符加入来源列表。</p>
+<pre id="launchLocal"></pre>
+</details>
+<button id="enableLocal">连接并启用</button> <button id="disableLocal" disabled>关闭本机精译</button>
+<output id="localState" role="status"></output>
+<hr>
 <strong>可选精译 · DeepSeek Flash</strong>
 <p>仅在点击「AI 精译」并确认后才会将当前选区、网页正文、粘贴文本或 PDF 本页发送至 DeepSeek，按 API 用量计费。未公开论文请先确认允许外发。密钥保存在扩展的会话内存中，浏览器重启后需重新填写。</p>
 <label>DeepSeek API Key<input id="key" type="password" autocomplete="off" placeholder="sk-…" spellcheck="false"></label>
 <button id="save">本次会话启用</button> <button id="clear">清除密钥</button>
 <output id="api" role="status"></output>
 <small>本机翻译无需密钥。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">管理 DeepSeek 密钥 ↗</a></small>
-</main><script src="memory.js"></script><script src="settings.js"></script></html>
+</main><script src="memory.js"></script><script src="translate.js"></script><script src="settings.js"></script></html>
