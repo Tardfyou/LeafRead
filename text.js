@@ -11,9 +11,14 @@ function cleanPDF(text) {
 
 // Preserve PDF.js reading order. A gap or heading-size change between
 // consecutive baselines is a paragraph break, even within the same column.
-function layerText(layer) {
+function layerText(layer, focus) {
   const clone = layer.cloneNode(true)
   const breaks = clone.querySelectorAll('br')
+  if (focus) {
+    const index = [...layer.querySelectorAll('span')].indexOf(focus)
+    if (index < 0) return ''
+    clone.querySelectorAll('span')[index].before('\uE100')
+  }
   let previous
   let index = -1
   for (const el of layer.querySelectorAll('span, br')) {
@@ -31,7 +36,10 @@ function layerText(layer) {
   }
   clone.querySelectorAll('.endOfContent, .endOfContentElement, [role=img]').forEach(n => n.remove())
   breaks.forEach(node => node.replaceWith('\n'))
-  return cleanPDF(clone.textContent)
+  const text = cleanPDF(clone.textContent)
+  if (!focus) return text
+  const paragraph = text.split(/\n\n/).find(part=>part.includes('\uE100'))
+  return paragraph?.replace('\uE100','') || ''
 }
 
 function pageText() {
@@ -69,7 +77,7 @@ function selection(scope) {
 }
 
 // Keep math, command arguments that identify references, URLs and citations intact.
-const protectedText = /\\begin\{(align\*?|equation\*?|displaymath|gather\*?)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?:\\.|[^$\\])+\$|\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|url|begin|end|texttt|input|includegraphics)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})+|\\(?:[a-zA-Z]+\*?|.)|https?:\/\/[^\s}]+|\[\d+(?:\s*[,–-]\s*\d+)*\]/g
+const protectedText = /`[^`\n]+`|\\begin\{(align\*?|equation\*?|displaymath|gather\*?)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?:\\.|[^$\\])+\$|\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|url|begin|end|texttt|input|includegraphics)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})+|\\(?:[a-zA-Z]+\*?|.)|https?:\/\/[^\s}]+|\[\d+(?:\s*[,–-]\s*\d+)*\]/g
 
 const terms = {
   'use-after-free': '释放后使用', 'double free': '重复释放', 'buffer overflow': '缓冲区溢出',
@@ -133,16 +141,17 @@ function refine(source, result) {
   return result
 }
 
-function parts(text, limit = 650, local = true) {
+function parts(text, limit = 650, local = true, source = 'en', target = 'zh', technical = true) {
+  const useTerms = local && technical && source === 'en' && target === 'zh'
   const saved = []
   function mask(s) {
     saved.push(s)
     return '[' + (10000 + saved.length) + ']'
   }
   let masked = text.replace(protectedText, mask)
-  if (local) masked = masked.replace(termPattern, (term, pos, str) =>
+  if (useTerms) masked = masked.replace(termPattern, (term, pos, str) =>
     /^(?:fail|fails|failed) (?:open|closed)$/i.test(term) && /^ (?:when|if|on|during|upon)\b/i.test(str.slice(pos+term.length)) ? term : mask(term))
-  const sentences = new Intl.Segmenter('en', {granularity:'sentence'})
+  const sentences = new Intl.Segmenter(source, {granularity:'sentence'})
   const blocks = []
   let chunk = ''
   function flush() {
@@ -172,10 +181,11 @@ function parts(text, limit = 650, local = true) {
   function restore(s, translated = true) {
     return s.replace(marker, (m,i) => {
       const value = saved[i-10001] ?? m
-      return translated && local ? terms[value.toLowerCase()] ?? value : value
+      return translated && useTerms ? terms[value.toLowerCase()] ?? value : value
     })
   }
   function tidy(s) {
+    if (!target.startsWith('zh')) return s
     const compact = text => text.replace(/(?<=[\p{Script=Han}。！？；，]) +(?=\p{Script=Han})/gu,'')
     let pos = 0, clean = ''
     for (const match of s.matchAll(protectedText)) {
@@ -187,9 +197,9 @@ function parts(text, limit = 650, local = true) {
   return blocks.map(input => ({
     input, original:restore(input, false),
     async translate(engine) {
-      if (!/[A-Za-z]/.test(input)) return tidy(restore(input))
-      const raw = await engine.translate(local ? localInput(input) : input)
-      const result = local ? refine(input,raw) : raw
+      if (!/\p{L}/u.test(input)) return tidy(restore(input))
+      const raw = await engine.translate(useTerms ? localInput(input) : input)
+      const result = useTerms ? refine(input,raw) : raw
       const ids = s => [...s.matchAll(marker)].map(m=>m[1]).sort().join(',')
       if (ids(input) === ids(result)) return tidy(restore(result))
       if (!local) throw Error('精译中的公式或引用标记不完整，请缩小选区，或使用本机翻译。')
@@ -197,23 +207,43 @@ function parts(text, limit = 650, local = true) {
       let out = '', pos = 0
       for (const match of input.matchAll(marker)) {
         const prose = input.slice(pos,match.index)
-        out += (/[A-Za-z]/.test(prose) ? await engine.translate(prose) : prose) + restore(match[0])
+        out += (/\p{L}/u.test(prose) ? await engine.translate(prose) : prose) + restore(match[0])
         pos = match.index + match[0].length
       }
       const tail = input.slice(pos)
-      return tidy(out + (/[A-Za-z]/.test(tail) ? await engine.translate(tail) : tail))
+      return tidy(out + (/\p{L}/u.test(tail) ? await engine.translate(tail) : tail))
     }
   }))
 }
 
 // Conservative signals for manual review, never rewrite numbers or polarity.
-function review(source, result) {
+function review(source, result, from = 'en', to = 'zh') {
   const flags = []
-  const values = s => (s.normalize('NFKC').replace(/(?<=\d),(?=\d{3}\b)/g,'')
-    .replace(/\s+%/g,'%').match(/\d+(?:\.\d+)?%?/g) || []).sort().join('|')
-  if (values(source) !== values(result)) flags.push('数字或百分比')
+  const values = s => s.normalize('NFKC').replace(/(?<=\d),(?=\d{3}\b)/g,'')
+    .replace(/\s+%/g,'%').match(/[-−]?\d+(?:[.,]\d+)?%?/g)?.map(s=>s.replace(',','.').replace('−','-')) || []
+  const before = values(source), after = values(result)
+  // A written numeral such as “three” can legitimately become 3.
+  // Only allow this to account for extra digits, never for dropped digits.
+  const missing = before.some(n=>{
+    const index = after.indexOf(n)
+    if (index < 0) return true
+    after.splice(index,1)
+    return false
+  })
+  const spelled = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve']
+  const words = from === 'en' ? source.toLowerCase().match(/[a-z]+/g) || [] : []
+  const extra = after.some(n=>{
+    const index = words.indexOf(spelled[n])
+    if (index < 0) return true
+    words.splice(index,1)
+    return false
+  })
+  if (missing || extra) flags.push('数字或百分比')
+  if (from !== 'en' || !to.startsWith('zh')) return flags
   if (/\b(?:no|never|not|cannot|neither|without|unless)\b|n['’]t\b/i.test(source)
       && !/[不无没未非否难免除缺禁拒]/.test(result)) flags.push('否定条件')
   if (/\boutside\b/i.test(source) && /不在[^。；]*之外/.test(result)) flags.push('适用范围')
   return flags
 }
+
+if (typeof module !== 'undefined') module.exports = {parts, cleanPDF, review, terms}

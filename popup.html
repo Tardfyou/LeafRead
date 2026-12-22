@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>LeafRead</title>
+<link rel="stylesheet" href="popup.css">
+<header><img src="icons/book-48.png" width="30" height="30" alt=""><strong>LeafRead</strong><button id="settings">设置</button></header>
+<main>
+  <div id="site" dir="auto"></div>
+  <div class="primary">
+    <button id="once">翻译选区</button>
+    <button id="article">翻译正文</button>
+  </div>
+  <output id="info" aria-live="polite"></output>
+  <section>
+    <label>默认译成<select id="target"></select></label>
+    <label>划选后自动翻译<input type="checkbox" id="auto"></label>
+    <label id="siteRow">始终在此网站启用<input type="checkbox" id="remember"></label>
+    <label id="allRow">所有普通网页启用<input type="checkbox" id="everywhere"></label>
+  </section>
+  <footer><button id="desk">粘贴文字翻译 ↗</button><span>默认本机处理</span></footer>
+</main>
+<script src="languages.js"></script>
+<script src="popup.js"></script>
+</html>

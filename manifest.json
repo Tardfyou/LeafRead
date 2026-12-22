@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "LeafRead · Overleaf 论文翻译",
-  "description": "在 Overleaf 内划选英文即时翻译，支持 PDF 当前页和 LaTeX 编辑器。",
-  "version": "1.0.0",
+  "name": "LeafRead · 网页与论文翻译",
+  "description": "自动识别语言，划选即译，支持网页正文、Overleaf 双栏 PDF 与 LaTeX 源码对照。",
+  "version": "2.0.0",
   "minimum_chrome_version": "138",
   "content_scripts": [
     {
@@ -22,22 +22,29 @@
       ],
       "js": [
         "text.js",
+        "languages.js",
+        "web.js",
+        "translate.js",
         "reader.js"
       ]
     }
   ],
   "permissions": [
-    "storage"
+    "storage",
+    "activeTab",
+    "scripting"
   ],
   "optional_host_permissions": [
-    "https://api.deepseek.com/*"
+    "https://*/*",
+    "http://*/*"
   ],
   "background": {
     "service_worker": "service.js"
   },
   "options_page": "settings.html",
   "action": {
-    "default_title": "LeafRead · 设置精译"
+    "default_popup": "popup.html",
+    "default_title": "LeafRead · 翻译与网站设置"
   },
   "icons": {
     "16": "icons/book-16.png",

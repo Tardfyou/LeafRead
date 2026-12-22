@@ -10,11 +10,11 @@ button{cursor:pointer;background:white;color:#174834}#save{background:#087950;co
 output{display:block;margin-top:12px}small{display:block;margin-top:24px;color:#506860}
 </style>
 <main>
-<b>LeafRead　/　Overleaf</b><h1>安全论文翻译</h1>
-<p>在源码或 PDF 中划选英文，松开鼠标即可本机翻译。按 ⌥ T 可重译选区。点击右下角「翻译本页」读取当前 PDF 页。首次使用需下载 Chrome 语言包。</p>
+<b>LeafRead</b><h1>翻译设置</h1>
+<p>点击扩展图标可选择网站范围和目标语言。划选文字后自动识别原文，也可按 ⌥ T 或 Alt + T 翻译选区。首次使用某个语种时，Chrome 可能需要下载本机语言包。</p>
 <hr style="border:0;border-top:1px solid #dfe9e3;margin:24px 0">
 <strong>可选精译 · DeepSeek Flash</strong>
-<p>仅在点击「AI 精译」并确认后才会将当前选区或本页发送至 DeepSeek，按 API 用量计费。未公开论文请先确认允许外发。密钥保存在扩展的会话内存中，浏览器重启后需重新填写。</p>
+<p>仅在点击「AI 精译」并确认后才会将当前选区、网页正文、粘贴文本或 PDF 本页发送至 DeepSeek，按 API 用量计费。未公开论文请先确认允许外发。密钥保存在扩展的会话内存中，浏览器重启后需重新填写。</p>
 <label>DeepSeek API Key<input id="key" type="password" autocomplete="off" placeholder="sk-…" spellcheck="false"></label>
 <button id="save">本次会话启用</button> <button id="clear">清除密钥</button>
 <output role="status"></output>

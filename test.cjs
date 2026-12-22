@@ -1,7 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
-const {parts,cleanPDF,review} = new Function(fs.readFileSync(__dirname+'/text.js','utf8')+';return {parts,cleanPDF,review}')()
+const {parts,cleanPDF,review}=require('./text.js')
 const echo = {translate: async s=>s}
 
 test('PDF 行末断词、连字符与连字',()=>{
@@ -49,4 +48,96 @@ test('保护中文公式内空格，保留带连字符的跨行术语',async()=>
   const text=String.raw`For $x = \text{变量 名称}$, see \cite{demo}.`
   assert.equal(await parts(text)[0].translate(echo),text)
   assert.equal(cleanPDF('Human-\nin-the-loop approval'),'Human-in-the-loop approval')
+})
+
+const {canonical, identify, languageNames} = require('./languages.js')
+test('语言代码与中文书写体系',()=>{
+  assert.equal(Object.keys(languageNames).length,39)
+  assert.equal(canonical('en-US'),'en')
+  assert.equal(canonical('zh-Hans-CN'),'zh')
+  assert.equal(canonical('zh-TW'),'zh-Hant')
+  assert.equal(canonical('nb-NO'),'no')
+  assert.equal(canonical('und'),'')
+})
+
+test('无检测模型时，可区分日语、韩语、简繁中文和科研短词',async()=>{
+  assert.equal((await identify('この文を翻訳します。')).code,'ja')
+  assert.equal((await identify('안녕하세요')).code,'ko')
+  assert.equal((await identify('这是一句话。')).code,'zh')
+  assert.equal((await identify('閱讀文章。',{hint:'zh-Hant'})).code,'zh-Hant')
+  assert.equal((await identify('HITL',{paper:true})).code,'en')
+  assert.equal((await identify('Bonjour',{hint:'fr'})).code,'fr')
+})
+
+test('非英语也调用翻译引擎，非中文目标不会插入中文术语',async()=>{
+  let calls = 0
+  const ja=parts('これは例文です。',650,true,'ja','zh')[0]
+  assert.equal(await ja.translate({translate:async()=>{calls++;return '这是例句。'}}),'这是例句。')
+  assert.equal(calls,1)
+  const fr=parts('A use-after-free vulnerability.',650,true,'en','fr')[0]
+  assert.equal(await fr.translate(echo),'A use-after-free vulnerability.')
+})
+
+test('校对保留负号与百分号，避免三次和 3 次的误报',()=>{
+  assert.deepEqual(review('Repeated three times.','重复了3次。'),[])
+  assert.deepEqual(review('The gain is −3.7%.','增益为3.7%。'),['数字或百分比'])
+  assert.deepEqual(review('The results were 7% and 7%.','结果为7%。'),['数字或百分比'])
+  assert.deepEqual(review('No changes.','Aucun changement.','en','fr'),[])
+})
+
+test('词法标记失效时仍能恢复内联代码',async()=>{
+  const text='Read '+String.fromCharCode(96)+'functionName()'+String.fromCharCode(96)+' first.'
+  const block=parts(text)[0]
+  assert.ok(!block.input.includes('functionName'))
+  assert.equal(await block.translate(echo),text)
+})
+
+// Run the same classic scripts in an isolated context, with a deterministic
+// detector. This never calls a translation provider or downloads a model.
+function testWorld() {
+  const fs = require('node:fs'), vm = require('node:vm')
+  const chrome = {i18n:{detectLanguage:async s=>({
+    isReliable:true,languages:[{language:s.startsWith('Bonjour')?'fr':s.startsWith('Unknown')?'xx':'en',percentage:100}]
+  })}}
+  const world = vm.createContext({chrome,AbortController,setTimeout,clearTimeout})
+  for (const name of ['text','languages','translate']) {
+    vm.runInContext(fs.readFileSync(__dirname+'/'+name+'.js','utf8'),world,{filename:name+'.js'})
+  }
+  return world
+}
+test('短词优先参考同段语言，混合正文逐段判断',async()=>{
+  const world=testWorld()
+  assert.equal((await world.identify('preuve',{context:'Bonjour, voici la preuve complète que nous avons vérifiée.'})).code,'fr')
+  const plan=await world.planTranslation({text:'Bonjour, voici une démonstration complète.\n\nこの文は日本語です。\n\nA detailed description of the experiment.'},'auto','zh',false,new AbortController().signal)
+  assert.equal(plan.mixed,true)
+  assert.equal(plan.blocks.map(b=>b.from).join(','),'fr,ja,en')
+})
+test('全中文选区自动换向，手动选择目标后保持方向',async()=>{
+  const w=testWorld(), signal=new AbortController().signal
+  const item={text:'在本地翻译文字。',reverse:true}
+  assert.equal((await w.planTranslation(item,'auto','zh',false,signal)).target,'en')
+  assert.equal((await w.planTranslation({...item,reverse:false},'zh','fr',false,signal)).target,'fr')
+})
+test('未知语言只影响本段，不让其他段消失',async()=>{
+  const w=testWorld()
+  const item={text:'The first paragraph contains an English sentence.\n\nUnknown language here.\n\nこの段落は翻訳されます。'}
+  const plan=await w.planTranslation(item,'auto','zh',false,new AbortController().signal)
+  assert.equal(plan.blocks.map(b=>b.from).join(','),'en,,ja')
+  assert.equal(plan.blocks[1].original,'Unknown language here.')
+})
+test('改选会取消旧请求，但不使已加载的翻译引擎失效',async()=>{
+  const w=testWorld()
+  let created=0
+  w.Translator={availability:async()=>'available',create:async({signal})=>{
+    created++
+    return {translate:async text=>{signal.throwIfAborted();return text},destroy(){}}
+  }}
+  const first=new AbortController()
+  const old=w.engineFor('en','zh',false,false,first.signal,()=>{})
+  assert.equal(await old.translate('A'),'A')
+  first.abort()
+  await assert.rejects(old.translate('discarded'),{name:'AbortError'})
+  const next=w.engineFor('en','zh',false,false,new AbortController().signal,()=>{})
+  assert.equal(await next.translate('B'),'B')
+  assert.equal(created,1)
 })

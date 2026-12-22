@@ -1,6 +1,11 @@
 (() => {
+  const project = /^https:\/\/(www\.)?overleaf\.com\/project\//.test(location.href)
+  const desk = location.href === chrome.runtime.getURL('desk.html')
   const host = document.createElement('leaf-read')
-  document.body.append(host)
+  host.lang = 'zh-CN'
+  host.dir = 'ltr'
+  host.translate = false
+  document.documentElement.append(host)
   const root = host.attachShadow({mode:'closed'})
   const icon = path => `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`
   const mark = `<b>${icon('M12 6C9 4 6 4 2.5 4.5v14c3.5-.5 6.5-.5 9.5 1.5 3-2 6-2 9.5-1.5v-14C18 4 15 4 12 6v14M6 9h2.5M6 12h2.5M15.5 9H18M15.5 12H18')}</b>`
@@ -23,10 +28,16 @@
     strong{font-size:16px;letter-spacing:-.35px;font-weight:680}
     small{color:#61736e;font-size:12px;border-left:1px solid #cfddd7;padding-left:11px}
     #close{margin-left:auto;color:#4f645d;padding:6px}
+    .languages{display:flex;align-items:center;gap:10px;padding:1px 18px 10px;color:#51685f;font-size:13px}
+    .languages select{appearance:auto;max-width:47%;min-width:0;padding:3px 1px;border:0;background:transparent;color:#1d5141;font:inherit;cursor:pointer}
+    .languages select:hover{background:#f2f8f5}
+    #direction{display:flex;align-items:center;color:#859b92}
+    .languages #hint{margin-left:auto;font-size:12px;color:#876221}
     #track{height:2px;background:#eef4f0;flex-shrink:0}
     #bar{height:2px;background:#159569;width:0}
     #scroll{overflow:auto;overscroll-behavior:contain;max-height:min(60vh,665px);padding:0 21px;user-select:text}
     article{font-size:16px;line-height:1.85;overflow-wrap:anywhere;white-space:pre-wrap;padding:17px 0;color:#142724}
+    mark{background:#ffe8a7;border-radius:3px;color:#623400}
     article+article{border-top:1px solid #e5eeea}
     section{color:#546862;font:16px/1.5 Georgia,serif;margin:0 0 11px;border-left:2px solid #a5d2bf;padding-left:12px}
     #scroll:not(.compare) article:not(.check) section{display:none}
@@ -48,6 +59,12 @@
   <button id="launch" title="翻译当前 PDF 页 · 划选文字也可翻译">${mark}翻译本页</button>
   <div id="panel" role="region" aria-label="论文翻译" hidden>
     <header>${mark}<strong>LeafRead</strong><small id="source"></small><button id="close" title="关闭 (Esc)" aria-label="关闭">${icon('M5 5l14 14M19 5L5 19')}</button></header>
+    <div class="languages">
+      <select id="from" aria-label="原文语言"></select>
+      <span id="direction">${icon('M3 12h18M16 7l5 5-5 5')}</span>
+      <select id="to" aria-label="译文语言"></select>
+      <span id="hint"></span>
+    </div>
     <div id="track"><div id="bar"></div></div>
     <div id="scroll" tabindex="0" aria-label="翻译结果"></div>
     <div id="message" role="alert" hidden></div>
@@ -55,14 +72,45 @@
     <footer><span id="status" role="status"></span><nav>
       <button id="retry" hidden>重试</button>
       <button id="compare" aria-pressed="false" title="显示或隐藏原文">${icon('M3 4h18v16H3zM12 4v16M6 9h3M6 12h3M15 9h3M15 12h3')}对照</button>
-      <button id="copy" title="仅复制中文译文">${icon('M9 9h12v12H9zM5 15H3V3h12v2')}<span>复制</span></button>
+      <button id="copy" title="仅复制译文">${icon('M9 9h12v12H9zM5 15H3V3h12v2')}<span>复制</span></button>
       <button id="page" title="翻译当前 PDF 页">${icon('M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h6')}本页</button>
       <button id="fine" title="确认后发送至 DeepSeek">${icon('M10 3q0 9-8 10 8 1 8 9 1-8 9-9-8-1-9-10M19 2v6M16 5h6')}AI 精译</button>
     </nav></footer>
   </div>`
   const $ = id => root.getElementById(id)
   const panel = $('panel'), scroll = $('scroll')
-  let current, serial = 0, translator, creating, output = [], drag, origin, selectedTimer, manualPosition
+  let current, request, output = [], drag, origin, selectedTimer, manualPosition
+  let enabled = true
+  const prefs = {auto:true,target:'zh',compare:false}
+  const ready = chrome.storage.local.get(prefs).then(values=>{
+    Object.assign(prefs,values)
+    setCompare(prefs.compare)
+    $('to').value = prefs.target
+  })
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if (area !== 'local') return
+    for (const key of Object.keys(prefs)) if (changes[key]) prefs[key] = changes[key].newValue
+    if (changes.compare) setCompare(prefs.compare)
+    if (changes.sites && !project && !desk) {
+      const contains = list => list?.includes(location.protocol+'//*/*') ||
+        list?.includes(location.protocol+'//'+location.hostname+'/*')
+      if (contains(changes.sites.oldValue) && !contains(changes.sites.newValue)) {
+        enabled = false
+        close()
+        releaseEngines()
+      }
+      if (contains(changes.sites.newValue)) enabled = true
+    }
+  })
+  $('launch').hidden = !project
+  $('page').hidden = desk
+  if (!project) {
+    $('page').lastChild.textContent = '正文'
+    $('page').title = '提取并翻译网页正文'
+  }
+  languageOptions($('from'),true)
+  languageOptions($('to'))
+  $('to').value = 'zh'
   const place = (x,y) => {
     panel.style.left = Math.max(0,Math.min(x, innerWidth-panel.offsetWidth-6))+'px'
     panel.style.top = Math.max(0,Math.min(y, innerHeight-panel.offsetHeight-6))+'px'
@@ -75,7 +123,9 @@
     const pdf = document.querySelector('.pdfjs-viewer-inner, .pdfViewer')?.getBoundingClientRect()
     if (manualPosition) return place(...manualPosition)
     const left = Math.max(10,(pdf?.left ?? innerWidth/2) - panel.offsetWidth - 12)
-    place(item.label.startsWith('PDF') ? left : innerWidth-panel.offsetWidth-20, 92)
+    const nearRight = item.rect && item.rect.left+item.rect.width/2 > innerWidth/2
+    const x = item.label.startsWith('PDF') ? left : nearRight ? 14 : innerWidth-panel.offsetWidth-20
+    place(x, Math.min(92,innerHeight*0.12))
   }
   const fit = () => place(panel.offsetLeft, panel.offsetTop)
   new ResizeObserver(fit).observe(panel)
@@ -94,17 +144,25 @@
   handle.onlostpointercapture = () => drag = null
 
   function close() {
-    serial++
+    request?.abort()
     manualPosition = null
     clearTimeout(selectedTimer)
     panel.hidden = true
-    $('launch').hidden = false
+    $('launch').hidden = !project || !enabled
     current = null
     output = []
     scroll.replaceChildren()
   }
   $('close').onclick = close
-  $('compare').onclick = () => $('compare').setAttribute('aria-pressed',scroll.classList.toggle('compare'))
+  function setCompare(value) {
+    scroll.classList.toggle('compare',value)
+    $('compare').setAttribute('aria-pressed',value)
+  }
+  $('compare').onclick = () => {
+    const value = !scroll.classList.contains('compare')
+    setCompare(value)
+    chrome.storage.local.set({compare:value})
+  }
   $('copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(output.join('\n\n'))
@@ -120,125 +178,244 @@
     $('status').textContent = text
     $('status').dataset.busy = String(!text.includes('完成'))
   }
-  async function getLocal() {
-    if (translator) return translator
-    if (!globalThis.Translator) throw Error('请在桌面版 Chrome 138 或更高版本中使用，或选择 AI 精译。')
-    if (!creating) {
-      const pair = {sourceLanguage:'en',targetLanguage:'zh'}
-      creating = (async () => {
-        const available = await Translator.availability(pair)
-        if (available === 'unavailable') throw Error('Chrome 暂不支持本机英译中，请检查浏览器翻译设置。')
-        if (available !== 'available') status('正在准备英中语言包…')
-        translator = await Translator.create({...pair, monitor(m) {
-          m.addEventListener('downloadprogress',e => {
-            if (!translator && current && !$('fine').disabled) status('下载语言包 '+Math.round(100*e.loaded)+'%')
-          })
-        }})
-        return translator
-      })().finally(()=> creating = null)
+
+  function addRow(block, result, target) {
+    const row = document.createElement('article')
+    const original = document.createElement('section')
+    original.dir = 'auto'
+    original.lang = block.from
+    const translated = document.createElement('div')
+    translated.dir = 'auto'
+    translated.lang = target
+    const flags = review(block.original,result,block.from,target)
+    if (flags.length) {
+      const note = document.createElement('aside')
+      note.textContent = '请核实' + flags.join('和')
+      row.className = 'check'
+      row.append(note)
     }
-    return creating
+    function fill(element,content) {
+      if (!flags.length) { element.textContent = content; return }
+      // Highlight only evidence, never inject markup from a page or model.
+      const signals = /\d+(?:[.,]\d+)*[%％]?|\b(?:not|no|never|cannot|unless|without|outside)\b|不在|之外/gi
+      let pos = 0
+      for (const match of content.matchAll(signals)) {
+        const span = document.createElement('mark')
+        span.textContent = match[0]
+        element.append(content.slice(pos,match.index),span)
+        pos = match.index+match[0].length
+      }
+      element.append(content.slice(pos))
+    }
+    fill(original,block.original)
+    fill(translated,result)
+    if (block.from !== target) row.append(original)
+    row.append(translated)
+    scroll.append(row)
   }
 
-  async function read(item, cloud = false) {
-    const id = ++serial
+  async function read(item, {fresh=false, cloud=false, reverse=false} = {}) {
+    if (!item || !enabled) return
+    request?.abort()
+    request = new AbortController()
+    const {signal} = request
+    const progress = value => { if (!signal.aborted) status(value) }
     output = []
     scroll.replaceChildren()
     scroll.scrollTop = 0
     $('bar').style.width = '0%'
-    $('copy').disabled = true
+    $('hint').textContent = ''
+    $('copy').disabled = $('fine').disabled = true
     $('retry').hidden = $('ask').hidden = true
-    $('fine').disabled = cloud || !item.text
     $('compare').disabled = !item.text
     message('')
     show(item)
+    await ready
+    if (signal.aborted) return
+    if (fresh) {
+      $('from').value = 'auto'
+      $('to').value = prefs.target
+    }
+    $('from').options[0].text = '自动识别'
     if (!item.text) {
       status('未找到文字')
-      message('请在 Overleaf 内置 PDF 预览中等待页面渲染完成后再点「本页」，或直接划选左侧源码。图片和扫描页无法取词。')
+      message(project ? '请等待 Overleaf 内置 PDF 渲染后再点「本页」，或划选左侧源码。图片和扫描页无法取词。'
+        : '没有找到可阅读的正文，请直接划选页面文字。')
       return
     }
     const name = cloud ? 'DeepSeek' : '本机'
-    status(name+' · 准备中…')
+    progress('正在识别语言…')
     try {
-      const blocks = parts(item.text, cloud ? 3200 : 650, !cloud)
-      const engine = cloud ? {
-        async translate(text) {
-          if (id !== serial) throw Error('已取消')
-          const res = await chrome.runtime.sendMessage({action:'translate',text})
-          if (!res?.result) throw Error(res?.error || '精译失败，请检查网络和密钥。')
-          return res.result
-        }
-      } : await getLocal()
+      const plan = await planTranslation({...item,reverse},$('from').value,$('to').value,cloud,signal)
+      signal.throwIfAborted()
+      const {source,target,mixed,blocks,uncertain} = plan
+      if ($('from').value === 'auto') {
+        $('from').options[0].text = mixed ? '自动 · 多语种' : '自动 · '+languageNames[source]
+        if (uncertain && !mixed) $('hint').textContent = '可手动校正'
+      }
+      $('to').value = target
+      if (source === target && !mixed) {
+        status('语言相同')
+        message('原文已是'+languageNames[target]+'，请在上方切换译文语言。')
+        return
+      }
+      $('fine').disabled = cloud
+      const failures = new Map()
       for (const block of blocks) {
-        if (id !== serial) return
-        status(name+' · '+(output.length+1)+' / '+blocks.length)
-        const result = (await block.translate(engine)).trim()
-        if (id !== serial) return
-        if (!result) throw Error('未返回译文，请重试。')
-        output.push(result)
-        const row = document.createElement('article')
-        const original = document.createElement('section')
-        original.textContent = block.original
-        const flags = review(block.original,result)
-        if (flags.length) {
+        signal.throwIfAborted()
+        progress(name+' · '+(output.length+1)+' / '+blocks.length)
+        const engine = engineFor(block.from,target,block.technical,cloud,signal,progress)
+        let result
+        try {
+          if (!block.from) throw Error('此段语言暂不支持')
+          if (failures.has(block.from)) throw Error(failures.get(block.from))
+          result = block.from === target ? block.original : (await block.translate(engine)).trim()
+          signal.throwIfAborted()
+          if (!result) throw Error('未返回译文，请重试。')
+        } catch (error) {
+          if (signal.aborted || !mixed || cloud) throw error
+          failures.set(block.from,error.message)
+          const failed = document.createElement('article')
+          failed.className = 'check'
           const note = document.createElement('aside')
-          note.textContent = '请对照原文核实' + flags.join('和')
-          row.className = 'check'
-          row.append(note)
+          note.textContent = (languageNames[block.from] || '原文') + '未翻译 · ' + error.message
+          failed.append(note,block.original)
+          scroll.append(failed)
+          output.push(null)
+          continue
         }
-        row.append(original,result)
-        scroll.append(row)
+        output.push(result)
+        addRow(block,result,target)
         $('bar').style.width = output.length/blocks.length*100+'%'
       }
-      status(name+' · 已完成')
-      $('copy').disabled = false
+      if (failures.size) {
+        status('部分未译')
+        $('bar').style.width = '100%'
+        $('retry').textContent = '重试'
+        $('retry').hidden = false
+      } else {
+        status(name+' · 已完成')
+        $('copy').disabled = !output.length
+      }
     } catch (e) {
-      if (id !== serial) return
+      if (signal.aborted) return
       status(name+' · 已暂停')
       $('retry').textContent = cloud ? '本机重译' : '重试'
       $('retry').hidden = false
-      if (!cloud) translator = null
-      message(e instanceof DOMException ? '本机翻译未就绪。首次使用需要联网下载语言包，请点击重试。若多页同时翻译，可先关闭其他翻译页。' : e.message)
+      message(e.message || '翻译失败，请重试。')
     } finally {
-      if (id === serial) $('fine').disabled = false
+      if (!signal.aborted && cloud) $('fine').disabled = false
     }
   }
+  const start = item => read(item,{fresh:true,reverse:true})
+  const whole = () => start(project ?
+    {...(pageText() || {text:'',label:'PDF 本页'}),paper:true} : articleText())
+  $('from').onchange = () => read(current,{reverse:true})
+  $('to').onchange = () => read(current)
   $('retry').onclick = () => read(current)
-  $('launch').onclick = $('page').onclick = () => read(pageText() || {text:'',label:'PDF 本页'})
+  $('launch').onclick = $('page').onclick = whole
   $('fine').onclick = async e => {
     if (!e.isTrusted) return
-    const id = serial
+    const id = request
     try {
       const configured = await chrome.runtime.sendMessage({action:'configure'})
-      if (!configured || id !== serial) return
-      root.querySelector('#ask span').textContent = '将当前'+current.label+'的 '+current.text.length.toLocaleString()+' 个字符分段发送至 DeepSeek，按 API 用量计费。请确认内容允许外发。'
+      if (configured !== true || id !== request || id.signal.aborted) return
+      root.querySelector('#ask span').textContent = '将当前'+current.label+'（'+current.text.length.toLocaleString()+' 字符）发送至 DeepSeek，译为'+languageNames[$('to').value]+'。按 API 用量计费，请先确认允许外发。'
       $('ask').hidden = false
-    } catch { message('请刷新 Overleaf 标签页后重试。') }
+    } catch { message('扩展已更新，请刷新当前标签页。') }
   }
   $('cancel').onclick = () => $('ask').hidden = true
   $('confirm').onclick = e => {
-    if (e.isTrusted && !$('ask').hidden && current) read(current,true)
+    if (e.isTrusted && !$('ask').hidden && current) read(current,{cloud:true})
+  }
+  if (desk) {
+    const input = document.querySelector('#input')
+    const submit = () => {
+      const text = input.value.trim()
+      if (text) start({text,label:'粘贴文本'})
+      else input.focus()
+    }
+    document.querySelector('#run').onclick = submit
+    document.querySelector('#clear').onclick = () => { input.value=''; close(); input.focus() }
+    input.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') submit() }
+    input.focus()
+  }
+
+  // Resolve :hover only on the shortcut, with no page-wide pointer tracking.
+  function pointedParagraph() {
+    if (desk) return null
+    const node = [...document.querySelectorAll(':hover')].at(-1)
+    if (!node || node === host) return null
+    if (project) {
+      const layer = node.closest('.textLayer')
+      const span = node.closest('span')
+      if (layer && span) {
+        const text = layerText(layer,span)
+        if (text) return {text,label:'PDF 段落',paper:true}
+      }
+      const line = node.closest('.cm-line')
+      if (line?.innerText.trim()) return {text:line.innerText.trim(),label:'LaTeX 当前行',paper:true}
+      return null
+    }
+    const el = node.closest('p,li,blockquote,td,figcaption,h1,h2,h3,h4,h5,h6')
+    if (!el || el.closest(blocked) || el.querySelector(blocked) || !el.innerText.trim()) return null
+    return {text:el.innerText.trim(),label:'网页段落',hint:el.closest('[lang]')?.lang,rect:el.getBoundingClientRect()}
+  }
+  function pick(scope) {
+    if (!scope) {
+      const node = getSelection()?.anchorNode
+      scope = document.activeElement?.closest('.cm-content') || (node?.nodeType === 1 ? node : node?.parentElement)
+    }
+    if (!scope || scope === host || desk) return null
+    if (project) {
+      const item = selection(scope)
+      return item?.text ? {...item,paper:true} : null
+    }
+    return webSelection(scope)
   }
   document.addEventListener('pointerdown', e => {
     clearTimeout(selectedTimer)
-    origin = e.isTrusted && e.button === 0 && e.target !== host ? e.target : null
+    origin = enabled && !desk && prefs.auto && e.isTrusted && e.button === 0 && e.target !== host ? e.target : null
   },true)
+  document.addEventListener('pointercancel', () => { origin = null },true)
   document.addEventListener('pointerup', e => {
     if (!e.isTrusted || !origin || e.button !== 0) return
-    const start = origin
+    const scope = origin
     origin = null
     selectedTimer = setTimeout(() => {
-      const item = selection(start)
-      if (item?.text) read(item)
+      if (!enabled || !chrome.runtime?.id) return
+      const item = pick(scope)
+      if (item) start(item)
     },40)
   },true)
   document.addEventListener('keydown',e => {
+    if (!enabled) return
     if (e.key === 'Escape') close()
-    if (e.isTrusted && e.altKey && e.code === 'KeyT' && !e.repeat) {
-      const node = getSelection()?.anchorNode
-      const scope = document.activeElement?.closest('.cm-content') || (node?.nodeType === 1 ? node : node?.parentElement)
-      const item = scope && selection(scope)
-      if (item?.text) { e.preventDefault();read(item) }
+    if (!project && e.target.closest?.(blocked)) return
+    if (e.isTrusted && e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyT' && !e.repeat) {
+      const item = pick() || pointedParagraph()
+      if (item) { e.preventDefault();start(item) }
     }
   },true)
+  chrome.runtime.onMessage.addListener(({action},sender,reply)=>{
+    if (sender.id !== chrome.runtime.id) return
+    if (action === 'ping') { reply(true); return }
+    if (action === 'disable') {
+      enabled = false
+      close()
+      releaseEngines()
+      reply(true)
+      return
+    }
+    enabled = true
+    if (action === 'article') { whole();reply(true);return }
+    if (action === 'selected') {
+      const item = pick()
+      if (item) start(item)
+      reply(!!item)
+      return
+    }
+    reply(true)
+  })
+  window.addEventListener('pagehide',()=>{ close(); releaseEngines() })
 })()

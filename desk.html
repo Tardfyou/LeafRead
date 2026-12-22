@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>LeafRead · 粘贴文字翻译</title>
+<style>
+  *{box-sizing:border-box}
+  body{background:#f3f7f5;color:#18362e;font:15px/1.7 system-ui;margin:0}
+  main{margin:8vh 0 24px max(20px,6vw);width:clamp(320px,calc(90vw - 500px),680px)}
+  header,footer{display:flex;align-items:center;gap:10px}
+  header{font-weight:700;font-size:21px}
+  textarea{display:block;width:100%;height:50vh;resize:vertical;min-height:120px;background:white;border:1px solid #cddfd5;border-radius:16px;outline-color:#197553;padding:18px 22px;font:17px/1.7 system-ui}
+  p{color:#557066}
+  button{border:none;border-radius:10px;padding:10px 20px;background:#087756;color:white;font:inherit;cursor:pointer}
+  #clear{background:white;color:#26544a}
+  footer{margin-top:15px}
+  small{margin-left:auto;color:#5c726b}
+  @media(max-width:850px){main{width:90%;margin:18px auto}}
+</style>
+<main>
+  <header><img src="icons/book-48.png" width="32" height="32" alt="">LeafRead</header>
+  <p>粘贴文字即可翻译。默认在本机处理，关闭页面后清空。</p>
+  <textarea id="input" aria-label="待译文字" dir="auto" placeholder="粘贴一段或多段文字…" spellcheck="false" autocomplete="off"></textarea>
+  <footer><button id="run">翻译</button><button id="clear">清空</button><small>⌘ / Ctrl + Enter</small></footer>
+</main>
+<script src="text.js"></script>
+<script src="languages.js"></script>
+<script src="web.js"></script>
+<script src="translate.js"></script>
+<script src="reader.js"></script>
+</html>
