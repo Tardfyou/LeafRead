@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>LeafRead · 翻译设置</title>
+<style>
+body{background:#f4f7f5;color:#16332b;font:15px/1.8 system-ui;margin:12vh auto;width:min(480px,86%)}
+main{background:white;border-radius:20px;padding:32px;box-shadow:0 4px 30px #052c1410;border:1px solid #dfe9e3}
+h1{font-size:23px;margin:0}p{color:#536b63}b,a,output{color:#087950}
+input,button{border-radius:9px;font:inherit;padding:8px 12px;border:1px solid #bed3ca}
+input{display:block;margin:7px 0 14px;width:100%;box-sizing:border-box}
+button{cursor:pointer;background:white;color:#174834}#save{background:#087950;color:white;border-color:#087950}
+output{display:block;margin-top:12px}small{display:block;margin-top:24px;color:#506860}
+</style>
+<main>
+<b>LeafRead　/　Overleaf</b><h1>安全论文翻译</h1>
+<p>在源码或 PDF 中划选英文，松开鼠标即可本机翻译。按 ⌥ T 可重译选区。点击右下角「翻译本页」读取当前 PDF 页。首次使用需下载 Chrome 语言包。</p>
+<hr style="border:0;border-top:1px solid #dfe9e3;margin:24px 0">
+<strong>可选精译 · DeepSeek Flash</strong>
+<p>仅在点击「AI 精译」并确认后才会将当前选区或本页发送至 DeepSeek，按 API 用量计费。未公开论文请先确认允许外发。密钥保存在扩展的会话内存中，浏览器重启后需重新填写。</p>
+<label>DeepSeek API Key<input id="key" type="password" autocomplete="off" placeholder="sk-…" spellcheck="false"></label>
+<button id="save">本次会话启用</button> <button id="clear">清除密钥</button>
+<output role="status"></output>
+<small>本机翻译无需密钥。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">管理 DeepSeek 密钥 ↗</a></small>
+</main><script src="settings.js"></script></html>
