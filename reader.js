@@ -237,6 +237,16 @@
       $('to').value = prefs.target
     }
     $('from').options[0].text = '自动识别'
+    if (!item.text && item.waitForPdf) {
+      progress('等待 PDF 渲染…')
+      const until = Date.now()+20000
+      while (!signal.aborted && Date.now() < until) {
+        await new Promise(resolve=>setTimeout(resolve,500))
+        if (signal.aborted) return
+        const page = pageText()
+        if (page?.text) return start({...page,paper:true})
+      }
+    }
     if (!item.text) {
       status('未找到文字')
       message(project ? '请等待 Overleaf 内置 PDF 渲染后再点「本页」，或划选左侧源码。图片和扫描页无法取词。'
@@ -309,7 +319,7 @@
   }
   const start = item => read(item,{fresh:true,reverse:true})
   const whole = () => start(project ?
-    {...(pageText() || {text:'',label:'PDF 本页'}),paper:true} : articleText())
+    {...(pageText() || {text:'',label:'PDF 本页'}),paper:true,waitForPdf:true} : articleText())
   $('from').onchange = () => read(current,{reverse:true})
   $('to').onchange = () => read(current)
   $('retry').onclick = () => read(current)

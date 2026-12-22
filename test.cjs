@@ -141,3 +141,22 @@ test('改选会取消旧请求，但不使已加载的翻译引擎失效',async(
   assert.equal(await next.translate('B'),'B')
   assert.equal(created,1)
 })
+
+test('论文标题仅在学术英译中使用固定译名',async()=>{
+  assert.equal(await parts('Abstract')[0].translate(echo),'摘要')
+  assert.equal(await parts('1 Introduction')[0].translate(echo),'1 引言')
+  assert.equal(await parts('2.4 Related Work')[0].translate(echo),'2.4 相关工作')
+  assert.equal(await parts('Abstract',650,true,'en','zh',false)[0].translate(echo),'Abstract')
+  assert.equal(await parts('An abstract concept.')[0].translate(echo),'An abstract concept.')
+})
+test('断开的千分位仅在计数语境合并，不改文献编号或坐标',()=>{
+  assert.equal(cleanPDF('We evaluated 2, 134 open-source projects and 4, 123, 456 lines of code.'),
+    'We evaluated 2,134 open-source projects and 4,123,456 lines of code.')
+  assert.equal(cleanPDF('See [4, 125] and (2, 111). Groups 1, 2, 123.'),'See [4, 125] and (2, 111). Groups 1, 2, 123.')
+})
+test('声明与执行是两个条件，主句含否定时保持原意',async()=>{
+  const positive='Systems define policies without enforcing them on all paths.'
+  const negative='Systems do not define policies without enforcing them on all paths.'
+  assert.equal(await parts(positive)[0].translate(echo),'Systems define policies, but these policies are not enforced on all paths.')
+  assert.equal(await parts(negative)[0].translate(echo),negative)
+})

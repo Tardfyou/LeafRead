@@ -6,6 +6,10 @@ function cleanPDF(text) {
     .replace(/([a-zA-Z]+)[‐-][ \t]*\r?\n[ \t]*(?=[a-z])/g, (_, word) =>
       /^(?:non|pre|post|multi|sub|use|after|out|cross|self|well|high|low|semi|end|open|fine|real|state|in|of|to|the|two|zero|human|large|long|short|fail|co|side|site|server|client|time)$/i.test(word) ? word + '-' : word)
     .replace(/[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*/g, s => (s.split('\n').length > 2 ? '\n\n' : ' '))
+    // PDF.js may insert a space after a grouping comma. Restrict repairs to
+    // count phrases, not reference lists, coordinate pairs or bare sequences.
+    .replace(/\[[^\]\n]*\]|\([^()\n]*\)|(?<![\d.,])\d{1,3}(?:,\s?\d{3})+(?= (?:[a-z]+[- ]){0,3}(?:repositor(?:y|ies)|samples?|projects?|programs?|documents?|lines?|files?|examples?|requests?|cases?|tokens?|users?|entries|records?|instances?|functions?|packages?|systems?|applications?|observations?|trials?|participants?|experiments?|datasets?|models?|tasks?|commits?|vulnerabilities|defects?|agents?|runs?|pages?|queries|pairs?|reports?|rows?|tests?|events?|items?|words?|messages?|images?|points?)\b)/gi,
+      value => /^\d/.test(value) ? value.replace(/,\s+/g,',') : value)
     .replace(/[ \t]+/g, ' ').trim()
 }
 
@@ -79,7 +83,26 @@ function selection(scope) {
 // Keep math, command arguments that identify references, URLs and citations intact.
 const protectedText = /`[^`\n]+`|\\begin\{(align\*?|equation\*?|displaymath|gather\*?)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?:\\.|[^$\\])+\$|\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|url|begin|end|texttt|input|includegraphics)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})+|\\(?:[a-zA-Z]+\*?|.)|https?:\/\/[^\s}]+|\[\d+(?:\s*[,–-]\s*\d+)*\]/g
 
+const headings = {
+  abstract:'摘要', introduction:'引言', background:'背景', motivation:'研究动机',
+  'related work':'相关工作','threat model':'威胁模型', methodology:'研究方法',
+  method:'方法',methods:'方法', design:'设计', implementation:'实现', evaluation:'评估',
+  experiments:'实验',results:'结果',discussion:'讨论', limitations:'局限性',
+  conclusion:'结论', conclusions:'结论',references:'参考文献', appendix:'附录',
+  'ethical considerations':'伦理考量', acknowledgments:'致谢', acknowledgements:'致谢'
+}
+function academicHeading(text) {
+  const match = text.match(/^((?:(?:[A-Z]|[0-9]+)(?:\.\d+)*\.?\s+)?)([A-Za-z ]+)$/)
+  const name = match?.[2]?.toLowerCase()
+  return Object.hasOwn(headings,name) ? match[1]+headings[name] : ''
+}
+
 const terms = {
+  'taint tracker':'污点跟踪器', 'taint trackers':'污点跟踪器', 'taint tracking':'污点跟踪',
+  'taint path':'污点传播路径', 'fuzzers':'模糊测试工具', 'fuzzer':'模糊测试工具',
+  'dangerous sink':'危险汇点', 'agent harnesses':'智能体运行框架', 'agent harness':'智能体运行框架',
+  'coding harnesses':'编程智能体运行框架', 'approval requirement':'审批要求',
+  'fail-open error handlers':'失败时放行的错误处理程序', 'fail-closed error handlers':'失败时拒绝的错误处理程序',
   'use-after-free': '释放后使用', 'double free': '重复释放', 'buffer overflow': '缓冲区溢出',
   'out-of-bounds read': '越界读取', 'out-of-bounds write': '越界写入',
   'privilege escalation': '权限提升', 'remote code execution': '远程代码执行',
@@ -123,7 +146,12 @@ const fixed = Object.keys(terms).filter(t=>!Object.hasOwn(natural,t)).sort((a,b)
 const termPattern = new RegExp('\\b(?:' + fixed.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|') + ')\\b','gi')
 
 function localInput(s) {
-  // Give the MT engine an unambiguous verb, retaining the failure condition.
+  // Disambiguate a scoped negative only for affirmative declarations.
+  // A negative or modal main clause must not be inverted.
+  s = s.replace(/(^|[.!?]\s+)((?:(?:Some|Many|Most|Several|The) )?(?:[A-Za-z]+s|They|We) (?:often |sometimes |typically |frequently )?(?:declare|define|specify) (?:[\w-]+ ){0,3}(rules|policies|constraints|requirements)) without enforcing them on (every|all) /g,
+    (_,start,claim,noun,quantifier) => start+claim+', but these '+noun+' are not enforced on '+quantifier+' ')
+    .replace(/\bon every path to (?=(?:a|an|the) \w+)/gi,'on all paths leading to ')
+  // Give the engine an unambiguous verb while retaining the condition.
   return s.replace(/\b(fail|fails|failed) (open|closed)(?= (?:when|if|on|during|upon)\b)/gi, (_,verb,mode)=>{
     const allow = mode.toLowerCase() === 'open'
     if (verb.toLowerCase() === 'failed') return allow ? 'allowed access by default' : 'denied access by default'
@@ -135,6 +163,10 @@ function refine(source, result) {
   for (const [en,[from,to]] of Object.entries(natural)) {
     if (source.toLowerCase().includes(en)) result = result.replaceAll(from,to)
   }
+  if (/\bAI agents?\b/i.test(source)) result = result.replace(/AI ?代理/g,'AI 智能体').replace(/人工智能代理/g,'人工智能体')
+  if (/\bLLMs\b/.test(source)) result = result.replace(/\bLLMS\b/g,'LLMs')
+  if (/\bapproval rules?\b/i.test(source)) result = result.replaceAll('批准规则','审批规则')
+  if (/\bon every path\b/i.test(source)) result = result.replaceAll('每条道路','每条路径')
   if (/\banaly[sz]er\b/i.test(source)) result = result.replaceAll('分析仪','分析器')
   if (/\bdetector\b/i.test(source)) result = result.replaceAll('探测器','检测器')
   if (/\b(?:access|security|authorization|fallback) polic(?:y|ies)\b/i.test(source)) result = result.replaceAll('政策','策略')
@@ -197,6 +229,8 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
   return blocks.map(input => ({
     input, original:restore(input, false),
     async translate(engine) {
+      const heading = useTerms && academicHeading(restore(input,false))
+      if (heading) return heading
       if (!/\p{L}/u.test(input)) return tidy(restore(input))
       const raw = await engine.translate(useTerms ? localInput(input) : input)
       const result = useTerms ? refine(input,raw) : raw
