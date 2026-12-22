@@ -709,3 +709,11 @@ test('遇到缩写重试时只恢复软标记，不触碰行内代码中的中�
   assert.ok(actual.includes('`format("细胞 IP")`'))
   assert.ok(actual.includes('[7]'))
 })
+
+test('PDF 比较符附近编码损坏时提示核对，不从未知字形推断等式',()=>{
+  const {damagedRelation}=require('./text.js')
+  for (const raw of ['x \u0003 = y','a \uE007< b','α \ufffd ≥ β','a =\u0002 b']) {
+    assert.ok(damagedRelation(raw))
+  }
+  for (const raw of ['x ≠ y', 'a = b','a \n= b','x < 7', 'x \u0003 y']) assert.ok(!damagedRelation(raw))
+})

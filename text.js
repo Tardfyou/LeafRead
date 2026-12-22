@@ -84,6 +84,13 @@ function pdfTopics(layer) {
   return documentTopics([...layer.querySelectorAll('span')].map(span=>span.textContent).join(' '))
 }
 
+// A font may expose a relation as an ordinary glyph plus a missing overlay.
+// Warn before PDF cleanup drops the overlay. Never infer a negation from it.
+function damagedRelation(raw) {
+  const unknown='[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ue000-\uf8ff\ufffd]'
+  return new RegExp(unknown+'\\s*[=<>≤≥≈∈⊆]|[=<>≤≥≈∈⊆]\\s*'+unknown).test(raw)
+}
+
 function pageText() {
   let best = 0, page
   for (const node of document.querySelectorAll('.pdfViewer .page, .pdfjs-viewer .page')) {
@@ -95,7 +102,7 @@ function pageText() {
   }
   const layer = page?.querySelector('.textLayer')
   if (!layer) return null
-  return { text: layerText(layer), label: 'PDF · 第 ' + (page.dataset.pageNumber || '?') + ' 页' }
+  return { text: layerText(layer), damagedRelation:damagedRelation(layer.textContent), label: 'PDF · 第 ' + (page.dataset.pageNumber || '?') + ' 页' }
 }
 
 function selection(scope) {
@@ -115,7 +122,9 @@ function selection(scope) {
   const parent = node => node.nodeType === 1 ? node : node.parentElement
   const inside = isPDF ? '.pdfViewer, .pdfjs-viewer, .textLayer' : '.cm-editor, .ace_editor'
   if (![sel.anchorNode,sel.focusNode].every(n => parent(n)?.closest(inside))) return null
-  return {text:isPDF ? cleanPDF(sel.toString()) : sel.toString().trim(), label:isPDF ? 'PDF 选区' : 'LaTeX 选区', topics:isPDF ? pdfTopics(scope.closest('.textLayer')) : undefined}
+  const raw=sel.toString()
+  return {text:isPDF ? cleanPDF(raw) : raw.trim(), damagedRelation:isPDF && damagedRelation(raw),
+    label:isPDF ? 'PDF 选区' : 'LaTeX 选区', topics:isPDF ? pdfTopics(scope.closest('.textLayer')) : undefined}
 }
 
 // Keep math, command arguments that identify references, URLs and citations intact.
@@ -857,4 +866,4 @@ function review(source, result, from = 'en', to = 'zh') {
   return flags
 }
 
-if (typeof module !== 'undefined') module.exports = {parts, documentTopics, cleanPDF, review, terms, lookupTerm, termMatches, acronyms}
+if (typeof module !== 'undefined') module.exports = {parts, damagedRelation, documentTopics, cleanPDF, review, terms, lookupTerm, termMatches, acronyms}

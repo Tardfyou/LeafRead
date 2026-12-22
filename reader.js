@@ -47,7 +47,8 @@
     #status{display:flex;align-items:center;gap:6px;color:#55706a;padding:0 5px;font-size:12px}
     #status:before{content:"";width:6px;height:6px;border-radius:50%;background:#169066}
     #status[data-busy=true]:before{background:#c1821c}
-    #message{padding:14px 19px;line-height:1.7;color:#704916;background:#fff8eb;max-height:22vh;overflow:auto}
+    #pdfNote{font-size:13px;line-height:1.6}
+    #pdfNote,#message{padding:14px 19px;line-height:1.7;color:#704916;background:#fff8eb;max-height:22vh;overflow:auto}
     nav{padding:0;gap:2px;margin-left:auto;flex-wrap:wrap}
     #fine{color:white;font-weight:550;background:#087756;padding-inline:11px}
     #fine:hover,#confirm{color:white;background:#075b44}
@@ -67,6 +68,7 @@
       <span id="hint"></span>
     </div>
     <div id="track"><div id="bar"></div></div>
+    <div id="pdfNote" role="alert" hidden>本页 PDF 文字层中，比较符号附近有无法识别的字符。请对照原页，或改选 LaTeX 源码。</div>
     <div id="scroll" tabindex="0" aria-label="翻译结果"></div>
     <div id="message" role="alert" hidden></div>
     <div id="ask" hidden><span></span><nav><button id="cancel">取消</button><button id="confirm">发送并精译</button></nav></div>
@@ -240,6 +242,7 @@
     scroll.scrollTop = 0
     $('bar').style.width = '0%'
     $('hint').textContent = ''
+    $('pdfNote').hidden = !item.damagedRelation
     $('copy').disabled = $('fine').disabled = true
     $('retry').hidden = $('ask').hidden = true
     $('compare').disabled = !item.text
@@ -385,7 +388,7 @@
       const span = node.closest('span')
       if (layer && span) {
         const text = layerText(layer,span)
-        if (text) return {text,label:'PDF 段落',paper:true,topics:pdfTopics(layer)}
+        if (text) return {text,label:'PDF 段落',paper:true,topics:pdfTopics(layer),damagedRelation:damagedRelation(layer.textContent)}
       }
       const line = node.closest('.cm-line')
       if (line?.innerText.trim()) return {text:line.innerText.trim(),label:'LaTeX 当前行',paper:true}
