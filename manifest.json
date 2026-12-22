@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "LeafRead · 网页与论文翻译",
   "description": "自动识别语言，划选即译，支持网页正文、Overleaf 双栏 PDF 与 LaTeX 源码对照。",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "minimum_chrome_version": "138",
   "content_scripts": [
     {
@@ -21,9 +21,11 @@
         "https://overleaf.com/project/*"
       ],
       "js": [
+        "lexicon.js",
         "text.js",
         "languages.js",
         "web.js",
+        "memory.js",
         "translate.js",
         "reader.js"
       ]

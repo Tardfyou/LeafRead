@@ -38,6 +38,7 @@
     #scroll{overflow:auto;overscroll-behavior:contain;max-height:min(60vh,665px);padding:0 21px;user-select:text}
     article{font-size:16px;line-height:1.85;overflow-wrap:anywhere;white-space:pre-wrap;padding:17px 0;color:#142724}
     mark{background:#ffe8a7;border-radius:3px;color:#623400}
+    article.reviewed{border-left:2px solid #cfe8dd;padding-left:12px;margin:9px 0;padding-block:7px}
     article+article{border-top:1px solid #e5eeea}
     section{color:#546862;font:16px/1.5 Georgia,serif;margin:0 0 11px;border-left:2px solid #a5d2bf;padding-left:12px}
     #scroll:not(.compare) article:not(.check) section{display:none}
@@ -91,6 +92,7 @@
     if (area !== 'local') return
     for (const key of Object.keys(prefs)) if (changes[key]) prefs[key] = changes[key].newValue
     if (changes.compare) setCompare(prefs.compare)
+    if (changes.reviewMemory && current) close()
     if (changes.sites && !project && !desk) {
       const contains = list => list?.includes(location.protocol+'//*/*') ||
         list?.includes(location.protocol+'//'+location.hostname+'/*')
@@ -187,7 +189,11 @@
     const translated = document.createElement('div')
     translated.dir = 'auto'
     translated.lang = target
-    const flags = review(block.original,result,block.from,target)
+    const flags = block.corrected ? [] : review(block.original,result,block.from,target)
+    if (block.corrected) {
+      row.classList.add('reviewed')
+      row.title = '此段来自已导入的本机校订稿'
+    }
     if (flags.length) {
       const note = document.createElement('aside')
       note.textContent = '请核实' + flags.join('和')
@@ -279,7 +285,7 @@
         try {
           if (!block.from) throw Error('此段语言暂不支持')
           if (failures.has(block.from)) throw Error(failures.get(block.from))
-          result = block.from === target ? block.original : (await block.translate(engine)).trim()
+          result = block.corrected ?? (block.from === target ? block.original : (await block.translate(engine)).trim())
           signal.throwIfAborted()
           if (!result) throw Error('未返回译文，请重试。')
         } catch (error) {
@@ -304,7 +310,8 @@
         $('retry').textContent = '重试'
         $('retry').hidden = false
       } else {
-        status(name+' · 已完成')
+        const count = blocks.filter(block=>block.corrected).length
+        status(count === blocks.length ? '本机校订 · 已完成' : count ? '本机 · '+count+' 处校订' : name+' · 已完成')
         $('copy').disabled = !output.length
       }
     } catch (e) {

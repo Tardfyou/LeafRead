@@ -28,13 +28,22 @@ async function getLocal(sourceLanguage, targetLanguage, signal, progress) {
   signal.addEventListener('abort',stop,{once:true})
   let engine
   try {
-    engine = await Translator.create({...pair, signal:pending.signal,
+    const create = () => Translator.create({...pair, signal:pending.signal,
       monitor(m) {
         m.addEventListener('downloadprogress',e=>{
           if (!signal.aborted && availability !== 'available') progress('下载语言包 '+Math.round(100*e.loaded)+'%')
         })
       }
     })
+    try { engine = await create() }
+    catch (e) {
+      // On cold startup Chrome can advertise a cached pair just before the
+      // translation service is ready. Retry once, never retry cloud requests.
+      if (availability !== 'available' || e.name !== 'NotSupportedError') throw e
+      await new Promise(resolve=>setTimeout(resolve,400))
+      pending.signal.throwIfAborted()
+      engine = await create()
+    }
   } catch (e) {
     signal.throwIfAborted()
     throw Error('「'+route+'」语言包未就绪。请检查网络后重试，或手动选择其他语言。')
@@ -78,6 +87,11 @@ function engineFor(from,to,technical,cloud,signal,progress) {
 // Decide separately for each substantial paragraph on a multilingual page.
 // Short headings can borrow the language of the preceding body text.
 async function planTranslation(item, requested, target, cloud, signal) {
+  const reviewed = await localReview(item.text,requested,target,cloud)
+  signal.throwIfAborted()
+  if (reviewed?.exact) {
+    return {source:'en',target:'zh',mixed:false,blocks:reviewed.exact}
+  }
   const automatic = requested === 'auto'
   const overall = automatic ? await identify(item.text,item) : {code:requested}
   signal.throwIfAborted()
@@ -111,9 +125,15 @@ async function planTranslation(item, requested, target, cloud, signal) {
       blocks.push({from,original:group.text})
       continue
     }
-    const technical = item.paper || /\b(?:vulnerabilit(?:y|ies)|attack(?:er)?s?|threat model|security|fail[- ](?:open|closed)|taint|access control|use-after-free|precision and recall)\b/i.test(group.text)
-    for (const block of parts(group.text,cloud ? 3200 : 650,!cloud,from,target,technical)) {
-      blocks.push({...block,from,technical})
+    const technical = item.paper || (typeof terms !== "undefined" && Object.hasOwn(terms,group.text.toLowerCase())) || /\b(?:vulnerabilit(?:y|ies)|attack(?:er)?s?|threat model|security|fail[- ](?:open|closed)|taint|access control|use-after-free|precision and recall)\b/i.test(group.text)
+    const pieces = reviewed?.lookup && from==='en' && target==='zh'
+      ? group.text.split(/\n\s*\n/).flatMap(para=>alignReviewed(para,reviewed.lookup))
+      : [{original:group.text}]
+    for (const unit of pieces) {
+      if (unit.corrected) { blocks.push(unit); continue }
+      for (const block of parts(unit.original,cloud ? 3200 : 650,!cloud,from,target,technical)) {
+        blocks.push({...block,from,technical})
+      }
     }
   }
   return {source,target,mixed,uncertain:overall.uncertain,blocks}

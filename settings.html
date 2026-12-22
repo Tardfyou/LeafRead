@@ -1,22 +1,34 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><title>LeafRead · 翻译设置</title>
 <style>
-body{background:#f4f7f5;color:#16332b;font:15px/1.8 system-ui;margin:12vh auto;width:min(480px,86%)}
+body{background:#f4f7f5;color:#16332b;font:15px/1.8 system-ui;margin:5vh auto;width:min(560px,90%)}
 main{background:white;border-radius:20px;padding:32px;box-shadow:0 4px 30px #052c1410;border:1px solid #dfe9e3}
 h1{font-size:23px;margin:0}p{color:#536b63}b,a,output{color:#087950}
 input,button{border-radius:9px;font:inherit;padding:8px 12px;border:1px solid #bed3ca}
-input{display:block;margin:7px 0 14px;width:100%;box-sizing:border-box}
+input[type=password]{display:block;margin:7px 0 14px;width:100%;box-sizing:border-box}
 button{cursor:pointer;background:white;color:#174834}#save{background:#087950;color:white;border-color:#087950}
-output{display:block;margin-top:12px}small{display:block;margin-top:24px;color:#506860}
+output{display:block;margin-top:10px;font-size:14px}
+hr{border:0;border-top:1px solid #dfe9e3;margin:22px 0}
+#load{background:#087950;color:white;border-color:#087950}
+button:hover{filter:brightness(.95)}
+button:disabled{opacity:.5;cursor:default}
+#memory{display:flex;gap:9px;flex-wrap:wrap}
+strong{font-size:17px}p{margin:8px 0 14px}small{display:block;margin-top:24px;color:#506860}
 </style>
 <main>
 <b>LeafRead</b><h1>翻译设置</h1>
 <p>点击扩展图标可选择网站范围和目标语言。划选文字后自动识别原文，也可按 ⌥ T 或 Alt + T 翻译选区。首次使用某个语种时，Chrome 可能需要下载本机语言包。</p>
-<hr style="border:0;border-top:1px solid #dfe9e3;margin:24px 0">
+<hr>
+<strong>本机校订记忆 · 英译简中</strong>
+<p>可导入 LeafRead 中英对照稿。只在原文一致时复用校订译文，保存在当前浏览器的本地扩展存储中，不同步、不上传。不会自动保存新选区。清除记忆不会删除原文件。</p>
+<div id="memory"><button id="load">导入校订稿</button><button id="forget" disabled>清除校订记忆</button></div>
+<input type="file" id="file" accept=".html" hidden>
+<output id="count" role="status"></output>
+<hr>
 <strong>可选精译 · DeepSeek Flash</strong>
 <p>仅在点击「AI 精译」并确认后才会将当前选区、网页正文、粘贴文本或 PDF 本页发送至 DeepSeek，按 API 用量计费。未公开论文请先确认允许外发。密钥保存在扩展的会话内存中，浏览器重启后需重新填写。</p>
 <label>DeepSeek API Key<input id="key" type="password" autocomplete="off" placeholder="sk-…" spellcheck="false"></label>
 <button id="save">本次会话启用</button> <button id="clear">清除密钥</button>
-<output role="status"></output>
+<output id="api" role="status"></output>
 <small>本机翻译无需密钥。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">管理 DeepSeek 密钥 ↗</a></small>
-</main><script src="settings.js"></script></html>
+</main><script src="memory.js"></script><script src="settings.js"></script></html>

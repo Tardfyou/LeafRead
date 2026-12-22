@@ -1,4 +1,4 @@
-const input = document.querySelector('input'), info = document.querySelector('output')
+const input = document.querySelector('#key'), info = document.querySelector('#api')
 chrome.storage.session.get('key').then(({key})=>{
   info.textContent = key ? '已配置。可返回 Overleaf 使用精译。' : '当前仅使用本机翻译。'
 })
@@ -21,4 +21,33 @@ document.querySelector('#clear').onclick = async () => {
   await chrome.permissions.remove({origins:['https://api.deepseek.com/*']})
   input.value = ''
   info.textContent = '已清除密钥。'
+}
+
+const file = document.getElementById('file')
+const count = document.getElementById('count')
+const forget = document.getElementById('forget')
+function showMemory(memory) {
+  forget.disabled = !memory
+  count.textContent = memory ? '已保存 '+memory.pairs.length+' 条中英对照记录。' : '尚未导入校订记录。'
+}
+chrome.storage.local.get('reviewMemory').then(({reviewMemory})=>showMemory(reviewMemory))
+document.getElementById('load').onclick = ()=>file.click()
+file.onchange = async () => {
+  const source = file.files[0]
+  file.value = ''
+  if (!source) return
+  try {
+    if (source.size > 40000000) throw Error('校订文件超过 40 MB。')
+    const memory = parseReview(await source.text())
+    if (!forget.disabled && !confirm('导入会替换本机现有校订记录，是否继续？')) return
+    await chrome.storage.local.set({reviewMemory:memory})
+    showMemory(memory)
+  } catch {
+    count.textContent = '未能导入。请选择含 LeafRead 校订数据的 HTML 文件（不超过 40 MB）。'
+  }
+}
+forget.onclick = async () => {
+  if (!confirm('清除本机全部校订记忆？保留原对照稿即可重新导入。')) return
+  await chrome.storage.local.remove('reviewMemory')
+  showMemory(null)
 }

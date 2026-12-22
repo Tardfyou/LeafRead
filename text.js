@@ -1,15 +1,25 @@
 // PDF.js exposes positioned spans and <br> elements, not paragraphs.
 function cleanPDF(text) {
-  return text.normalize('NFC')
+  const source = text.normalize('NFC')
+  return source
     .replace(/[ﬀﬁﬂﬃﬄ]/g, s => s.normalize('NFKC'))
     .replace(/\u00ad\s*/g, '')
-    .replace(/([a-zA-Z]+)[‐-][ \t]*\r?\n[ \t]*(?=[a-z])/g, (_, word) =>
-      /^(?:non|pre|post|multi|sub|use|after|out|cross|self|well|high|low|semi|end|open|fine|real|state|in|of|to|the|two|zero|human|large|long|short|fail|co|side|site|server|client|time)$/i.test(word) ? word + '-' : word)
+    .replace(/([a-zA-Z]+)[‐-][ \t]*\r?\n[ \t]*(?=([a-zA-Z]+))/g, (_, word, next) => {
+      const joined = word+next
+      if (/^(?:commit|commits|control|controls|controller|controllers)$/i.test(joined)) return word
+      if (source.includes(joined) || /^(?:previous|present|prevent|information|instead|internal|theory|software|understand|communication|partition|subject|subset|submit|subsystem|subagent|inference)/i.test(joined)) return word
+      const compound = word+'-'+next
+      if (source.includes(compound) || /^[A-Z]+$/.test(next) || variants.has(compound.toLowerCase())) return word+'-'
+      return /^(?:non|pre|post|multi|sub|use|after|out|cross|self|well|high|low|semi|end|open|fine|real|state|in|of|to|the|two|zero|human|large|long|short|fail|co|side|site|server|client|time|commit|control|data|compiler|compilation|approval|fixed|single|one|four|shell|agent|user|framework|language|case|alert|check|per|whole|read|within)$/i.test(word) ? word+'-' : word
+    })
     .replace(/[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*/g, s => (s.split('\n').length > 2 ? '\n\n' : ' '))
     // PDF.js may insert a space after a grouping comma. Restrict repairs to
     // count phrases, not reference lists, coordinate pairs or bare sequences.
-    .replace(/\[[^\]\n]*\]|\([^()\n]*\)|(?<![\d.,])\d{1,3}(?:,\s?\d{3})+(?= (?:[a-z]+[- ]){0,3}(?:repositor(?:y|ies)|samples?|projects?|programs?|documents?|lines?|files?|examples?|requests?|cases?|tokens?|users?|entries|records?|instances?|functions?|packages?|systems?|applications?|observations?|trials?|participants?|experiments?|datasets?|models?|tasks?|commits?|vulnerabilities|defects?|agents?|runs?|pages?|queries|pairs?|reports?|rows?|tests?|events?|items?|words?|messages?|images?|points?)\b)/gi,
-      value => /^\d/.test(value) ? value.replace(/,\s+/g,',') : value)
+    .replace(/\[[^\]\n]*\]|\([^()\n]*\)|(?<![\d.,])\d{1,3}(?:,[ \t]?\d{3})+(?= (?:[a-z]+[- ]){0,3}(?:repositor(?:y|ies)|samples?|projects?|programs?|documents?|lines?|files?|examples?|requests?|cases?|tokens?|users?|entries|records?|instances?|functions?|packages?|systems?|applications?|observations?|trials?|participants?|experiments?|datasets?|models?|tasks?|commits?|vulnerabilities|defects?|agents?|runs?|pages?|queries|pairs?|reports?|rows?|tests?|events?|items?|words?|messages?|images?|points?)\b)/gi,
+      value => /^\d/.test(value) ? value.replace(/,[ \t]+/g,',') : value)
+    .replace(/(\d),[ \t]+(\d{3})(?=[ \t]*(?:[⋆★]|-[a-z]))/gi,'$1,$2')
+    .replace(/(\d) -(?=[a-z])/g,'$1-')
+    .replace(/(\d),[ \t]+(\d{3})(?=[ \t]+(?:draw|runs?|parseable|characters?|disjoint|alerts?|candidates?|benchmarks?)\b)/gi,'$1,$2')
     .replace(/[ \t]+/g, ' ').trim()
 }
 
@@ -23,20 +33,25 @@ function layerText(layer, focus) {
     if (index < 0) return ''
     clone.querySelectorAll('span')[index].before('\uE100')
   }
-  let previous
+  let previous, lastWord = ""
   let index = -1
   for (const el of layer.querySelectorAll('span, br')) {
     if (el.tagName === 'BR') { index++; continue }
-    if (previous?.index === index || el.childElementCount || !el.textContent.trim()) continue
+    if (el.childElementCount || !el.textContent.trim()) continue
+    if (previous?.index === index) { lastWord = el.textContent; continue }
     const {top, height, left} = el.getBoundingClientRect()
     if (!height) continue
     if (previous && index >= 0) {
       const distance = (top - previous.top) / previous.height
       const newColumn = distance < -2 && left > previous.left + 4*height
       const heading = Math.abs(height / previous.height - 1) > 0.13 && distance > 1
-      if (distance > 1.70 || newColumn || heading) breaks[index].before('\n')
+      const indent = (left-previous.left)/height
+      const sentenceEnd = /[.!?][”’"')\]]?\s*$/.test(lastWord)
+      const paragraph = sentenceEnd && distance >= 0.95 && indent > 0.6 && indent < 1.6
+      if (distance > 1.70 || (newColumn && sentenceEnd) || heading || paragraph) breaks[index].before('\n')
     }
     previous = {top,height,left,index}
+    lastWord = el.textContent
   }
   clone.querySelectorAll('.endOfContent, .endOfContentElement, [role=img]').forEach(n => n.remove())
   breaks.forEach(node => node.replaceWith('\n'))
@@ -81,7 +96,7 @@ function selection(scope) {
 }
 
 // Keep math, command arguments that identify references, URLs and citations intact.
-const protectedText = /`[^`\n]+`|\\begin\{(align\*?|equation\*?|displaymath|gather\*?)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?:\\.|[^$\\])+\$|\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|url|begin|end|texttt|input|includegraphics)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})+|\\(?:[a-zA-Z]+\*?|.)|https?:\/\/[^\s}]+|\[\d+(?:\s*[,–-]\s*\d+)*\]/g
+const protectedText = /`[^`\n]+`|\\begin\{(align\*?|equation\*?|displaymath|gather\*?)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?![\s$])(?:\\.|[^$\\\n])+?(?<![\s\\])\$(?!\d)|\$\s+(?!\d+\s+[a-z]{2,})(?:\\.|[^$\\\n]){1,500}?\s+\$(?!\d)|\$\s?\d[\d,]*(?:\.\d+)?(?:[KMB]\b)?|\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|url|begin|end|texttt|input|includegraphics)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})+|\\(?:[a-zA-Z]+\*?|.)|https?:\/\/[^\s}]+|\[\d+(?:\s*[,–-]\s*\d+)*\]/g
 
 const headings = {
   abstract:'摘要', introduction:'引言', background:'背景', motivation:'研究动机',
@@ -97,37 +112,7 @@ function academicHeading(text) {
   return Object.hasOwn(headings,name) ? match[1]+headings[name] : ''
 }
 
-const terms = {
-  'taint tracker':'污点跟踪器', 'taint trackers':'污点跟踪器', 'taint tracking':'污点跟踪',
-  'taint path':'污点传播路径', 'fuzzers':'模糊测试工具', 'fuzzer':'模糊测试工具',
-  'dangerous sink':'危险汇点', 'agent harnesses':'智能体运行框架', 'agent harness':'智能体运行框架',
-  'coding harnesses':'编程智能体运行框架', 'approval requirement':'审批要求',
-  'fail-open error handlers':'失败时放行的错误处理程序', 'fail-closed error handlers':'失败时拒绝的错误处理程序',
-  'use-after-free': '释放后使用', 'double free': '重复释放', 'buffer overflow': '缓冲区溢出',
-  'out-of-bounds read': '越界读取', 'out-of-bounds write': '越界写入',
-  'privilege escalation': '权限提升', 'remote code execution': '远程代码执行',
-  'adversarial example': '对抗样本', 'adversarial examples': '对抗样本',
-  'taint source': '污点源', 'taint sink': '污点汇', 'taint sinks': '污点汇',
-  'sensitive sinks': '敏感汇点', 'untrusted input': '不可信输入',
-  'indirect prompt injection': '间接提示注入', 'human-in-the-loop': '人在回路',
-  'data flow': '数据流', 'control plane': '控制平面', 'data plane': '数据平面',
-  'proof of concept': '概念验证', 'proof-of-concept': '概念验证',
-  'zero-day vulnerability': '零日漏洞', 'arbitrary code execution': '任意代码执行',
-  'path traversal': '路径遍历', 'code injection': '代码注入', 'command injection': '命令注入',
-  'privilege boundary': '权限边界', 'threat actor': '威胁行为者',
-  'human-in-the-loop approval': '人工审批', 'human-in-the-loop (hitl) approval': '人工审批（HITL）',
-  'authorization check': '授权检查', 'authorization checks': '授权检查',
-  'denial of service': '拒绝服务', 'denial-of-service': '拒绝服务',
-  'attack surface': '攻击面', 'threat model': '威胁模型', 'taint analysis': '污点分析',
-  'precision and recall': '精确率和召回率', 'true positives': '真阳性', 'true negatives': '真阴性',
-  'false positives': '误报', 'false negatives': '漏报', 'false positive rate': '误报率',
-  'false negative rate': '漏报率', 'prompt injection': '提示注入', 'control flow': '控制流',
-  'fail-open': '失败时放行', 'fail-closed': '失败时拒绝',
-  'fails open': '失败时放行', 'fails closed': '失败时拒绝',
-  'cross-site scripting': '跨站脚本', 'cross-site request forgery': '跨站请求伪造',
-  'race condition': '竞态条件', 'side-channel attack': '侧信道攻击',
-  'side-channel attacks': '侧信道攻击', 'access control': '访问控制'
-}
+const terms = typeof module !== 'undefined' ? require('./lexicon.js') : securityLexicon
 // Let Chrome see the grammar of terms it already handles well. Apply narrow
 // vocabulary corrections only if the corresponding English term occurs.
 const natural = {
@@ -142,8 +127,32 @@ const natural = {
   'precision and recall': ['精度和召回率','精确率和召回率'],
   'side-channel attacks': ['旁通道攻击','侧信道攻击']
 }
-const fixed = Object.keys(terms).filter(t=>!Object.hasOwn(natural,t)).sort((a,b)=>b.length-a.length)
-const termPattern = new RegExp('\\b(?:' + fixed.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|') + ')\\b','gi')
+// Only inflect count nouns. In particular, do not match partial identifiers.
+const variants = new Map(Object.entries(terms))
+for (const [en,zh] of Object.entries(terms)) {
+  if (!/(?:^| )(?:agent|system|tool|framework|server|model|channel|graph|solver|lattice|subset|set|tokenizer|request|configuration|function|check|method|parser|analyzer|vulnerability|policy|library|entry|property|repository|path|edge|flow|hook|token|component|call|branch|store|sink|tracker|constraint|callback|endpoint|case|manifest|runtime|guard|operation|point|metric|context|key|command|identifier|field|detector|interval|sample|dataset|event|alert|boundary|advisory|slice|requirement|attack|record|result|test|loop|flag|rule|file|rate|handler|invocation|primitive|harness|matcher|chain|route|permission|snapshot|resource|state|layer|runner|algorithm|condition|obligation|counterexample|pathway|arm|module|codebase|project|mode|processor|class|invariant|trace|application|dispatcher|execution|capability|dominator|principle|language|user|approach|example|register|declaration|consumer|verdict|error)$/.test(en)) continue
+  const plural = en.endsWith('y') && !en.endsWith('ey') ? en.slice(0,-1)+'ies' :
+    en+(/(?:ss|ch|sh|x)$/.test(en)?'es':'s')
+  if (!variants.has(plural)) variants.set(plural,zh)
+}
+const fixed = [...variants.keys()].sort((a,b)=>b.length-a.length)
+const termPattern = new RegExp('\\b(?:' + fixed.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|') + ')(?![\\w])','gi')
+const identifiers = /\b(?:TypeScript|JavaScript|Python|Rust|Golang|Zig|Java|Kotlin|PHP|CodeQL|Semgrep|GitHub|GitLab|Docker|Linux|Unix|Windows|macOS|Node\.js|WebSocket|AutoGPT|PyPI|Claude Code|Codex|ChatGPT|LangChain|LangGraph|OpenAI|PowerShell|React|Bash|YAML|TOML|SQL|NoSQL|Redis|SQLite|PostgreSQL|TensorFlow|PyTorch|[A-Z]{2,}(?:-[A-Z0-9]+)*s?|[A-Za-z_]\w*_\w+|[A-Za-z_]\w*\(\))\b(?:\(\))?/g
+
+// Programming language names and identifiers retain their spelling. "Go"
+// is ambiguous, so protect it only in code or programming-language context.
+function technicalInput(text, mask) {
+  const goLanguage = /\b(?:Rust|Python|Zig|Golang|programming languages?|Go (?:program|code|module|package))\b/i.test(text)
+  const input = text.replace(termPattern, (term,pos,str)=>{
+    const key = term.toLowerCase()
+    if (Object.hasOwn(natural,key)) return term
+    if (/(?:policy|policies|rules|requirements|constraints)$/.test(key) && /^ without enforcing them on /.test(str.slice(pos+term.length))) return term
+    if (/^fails? (?:open|closed)$/.test(key) && /^ (?:when|if|on|during|upon)\b/i.test(str.slice(pos+term.length))) return term
+    return mask(term,variants.get(key))
+  })
+  const names = input.replace(identifiers, id=>mask(id,id))
+  return goLanguage ? names.replace(/\bGo\b/g, word=>mask(word,word)) : names
+}
 
 function localInput(s) {
   // Disambiguate a scoped negative only for affirmative declarations.
@@ -170,19 +179,41 @@ function refine(source, result) {
   if (/\banaly[sz]er\b/i.test(source)) result = result.replaceAll('分析仪','分析器')
   if (/\bdetector\b/i.test(source)) result = result.replaceAll('探测器','检测器')
   if (/\b(?:access|security|authorization|fallback) polic(?:y|ies)\b/i.test(source)) result = result.replaceAll('政策','策略')
+  if (/\bstores?\b/i.test(source) && /\b(?:states?|tokens?|records?|approvals?|async|turn|agents?|M|data|keys?|bindings?|channels?|replay|calls?|pending|SDKs?|pending_M)\b/i.test(source)) result = result.replace(/商店|店铺/g,'存储')
+  if (/\bharness(?:es)?\b/i.test(source) && /\b(?:AI|LLM|security|agent|SDK|code|coding|CLI|audit|tool|test|open-source|frameworks?|compromised|mainstream|check|permission|D[1-4]|disclosure|guard|RQ[1-9])\b/i.test(source)) result = result.replace(/线束|马具/g,'运行框架')
+  if (/\bseams?\b/i.test(source) && /\b(?:control|approval|security|failures?|D[1-9]|defects?|partitioning|breakdown|ablation|RQ[1-9])\b/i.test(source)) result = result.replace(/接缝/g,'失效环节')
+  if (/\b(?:study|expe\w+|models?|baselines?|evaluation|control-plane|agents?|LLMs?|benchmark|configurations?|verifiers?)\b/i.test(source) && /\barms?\b/i.test(source)) {
+    result = result.replace(/手臂|武器|实验臂/g,'实验组')
+  }
+  if (/\brepositor(?:y|ies)\b/i.test(source)) result = result.replaceAll('存储库','仓库')
+  if (/\bsinks?\b/i.test(source)) result = result.replace(/水槽|接收器|下沉点/g,'汇点')
+  if (/\bverdicts?\b/i.test(source)) result = result.replace(/判决/g,'裁决')
+  if (/\bdut(?:y|ies)\b/i.test(source)) result = result.replace(/占空比|值班/g,'义务')
+  if (/\blattice\b/i.test(source)) result = result.replace(/格子|晶格/g,'格')
+  if (/\b(?:fixpoints?|fixed[- ]points?)\b/i.test(source)) result = result.replace(/固定点|定点/g,'不动点')
+  if (/\breplay(?:s|ed|ing)?\b/i.test(source)) result = result.replaceAll('重播','重放')
+  if (/\brecall (?:that|from)\b/i.test(source)) result = result.replace(/从(方程式|式)回忆/g,'回顾式')
+  if (/\brecall\b/i.test(source) && !/\brecall (?:that|from)\b/i.test(source) && /\b(?:precision|rate|percent|classifier|FPR|F1|detection|benchmark|held-out|LOFO|held out|holding out|descriptor|metric|RQ\d)\b|%/i.test(source)) {
+    result = result.replace(/回忆|召回(?!率)/g,'召回率')
+  }
+  if (/\bprecision\b/i.test(source) && /\b(?:alerts?|recall|defects?|errors?|benchmark|metrics?|F1|FPR|classification)\b/i.test(source)) {
+    result = result.replaceAll('精度','精确率')
+  }
+  if (/\bchecks?\b/i.test(source) && /\b(?:paths?|approvals?|code|guard|taint|polic\w+)\b/i.test(source)) result = result.replaceAll('支票','检查')
+  if (/\b(?:paths?|guard|approval|signature)\b/i.test(source) && /\btwins?\b/i.test(source)) result = result.replace(/双胞胎|孪生兄弟/g,'等价入口')
+  if (/\bdenials?\b/i.test(source) && /\b(?:approv\w+|allow|guards?|permission)\b/i.test(source)) result = result.replaceAll('否认','拒绝')
   return result
 }
 
 function parts(text, limit = 650, local = true, source = 'en', target = 'zh', technical = true) {
   const useTerms = local && technical && source === 'en' && target === 'zh'
   const saved = []
-  function mask(s) {
-    saved.push(s)
+  function mask(s,translation) {
+    saved.push([s, translation])
     return '[' + (10000 + saved.length) + ']'
   }
-  let masked = text.replace(protectedText, mask)
-  if (useTerms) masked = masked.replace(termPattern, (term, pos, str) =>
-    /^(?:fail|fails|failed) (?:open|closed)$/i.test(term) && /^ (?:when|if|on|during|upon)\b/i.test(str.slice(pos+term.length)) ? term : mask(term))
+  let masked = text.replace(protectedText, s=>mask(s,s))
+  if (useTerms) masked = technicalInput(masked,mask)
   const sentences = new Intl.Segmenter(source, {granularity:'sentence'})
   const blocks = []
   let chunk = ''
@@ -212,8 +243,7 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
   const marker = /[\[【［]\s*(\d{5,})\s*[\]】］]/g
   function restore(s, translated = true) {
     return s.replace(marker, (m,i) => {
-      const value = saved[i-10001] ?? m
-      return translated && useTerms ? terms[value.toLowerCase()] ?? value : value
+      return saved[i-10001]?.[translated ? 1 : 0] ?? m
     })
   }
   function tidy(s) {
@@ -229,13 +259,14 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
   return blocks.map(input => ({
     input, original:restore(input, false),
     async translate(engine) {
-      const heading = useTerms && academicHeading(restore(input,false))
+      const original = restore(input,false)
+      const heading = useTerms && (academicHeading(original) || variants.get(original.toLowerCase()))
       if (heading) return heading
       if (!/\p{L}/u.test(input)) return tidy(restore(input))
-      const raw = await engine.translate(useTerms ? localInput(input) : input)
-      const result = useTerms ? refine(input,raw) : raw
+      const result = await engine.translate(useTerms ? localInput(input) : input)
+      const finish = s => tidy(useTerms ? refine(original,s) : s)
       const ids = s => [...s.matchAll(marker)].map(m=>m[1]).sort().join(',')
-      if (ids(input) === ids(result)) return tidy(restore(result))
+      if (ids(input) === ids(result)) return finish(restore(result))
       if (!local) throw Error('精译中的公式或引用标记不完整，请缩小选区，或使用本机翻译。')
       // If the model damages a marker, translate only the surrounding prose.
       let out = '', pos = 0
@@ -245,7 +276,7 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
         pos = match.index + match[0].length
       }
       const tail = input.slice(pos)
-      return tidy(out + (/\p{L}/u.test(tail) ? await engine.translate(tail) : tail))
+      return finish(out + (/\p{L}/u.test(tail) ? await engine.translate(tail) : tail))
     }
   }))
 }
@@ -253,7 +284,7 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
 // Conservative signals for manual review, never rewrite numbers or polarity.
 function review(source, result, from = 'en', to = 'zh') {
   const flags = []
-  const values = s => s.normalize('NFKC').replace(/(?<=\d),(?=\d{3}\b)/g,'')
+  const values = s => s.normalize('NFKC').replace(/(?<=\d),(?=\d{3}(?!\d))/g,'')
     .replace(/\s+%/g,'%').match(/[-−]?\d+(?:[.,]\d+)?%?/g)?.map(s=>s.replace(',','.').replace('−','-')) || []
   const before = values(source), after = values(result)
   // A written numeral such as “three” can legitimately become 3.

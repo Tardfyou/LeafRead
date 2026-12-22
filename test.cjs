@@ -100,7 +100,7 @@ function testWorld() {
     isReliable:true,languages:[{language:s.startsWith('Bonjour')?'fr':s.startsWith('Unknown')?'xx':'en',percentage:100}]
   })}}
   const world = vm.createContext({chrome,AbortController,setTimeout,clearTimeout})
-  for (const name of ['text','languages','translate']) {
+  for (const name of ['lexicon','text','languages','memory','translate']) {
     vm.runInContext(fs.readFileSync(__dirname+'/'+name+'.js','utf8'),world,{filename:name+'.js'})
   }
   return world
@@ -159,4 +159,77 @@ test('声明与执行是两个条件，主句含否定时保持原意',async()=>
   const negative='Systems do not define policies without enforcing them on all paths.'
   assert.equal(await parts(positive)[0].translate(echo),'Systems define policies, but these policies are not enforced on all paths.')
   assert.equal(await parts(negative)[0].translate(echo),negative)
+})
+
+const {parseReview,reviewIndex,alignReviewed}=require('./memory.js')
+const glossary=require('./lexicon.js')
+test('专业词库可单独查询，每个词条保留原文和中译',async()=>{
+  assert.ok(Object.keys(glossary).length>=700)
+  for (const [en,zh] of Object.entries(glossary)) {
+    assert.equal(en,en.toLowerCase())
+    const group=parts(en)
+    assert.equal(group.length,1,en)
+    assert.equal(group[0].original,en)
+    assert.equal(await group[0].translate(echo),zh,en)
+  }
+})
+test('优先匹配长术语和词形变化，不破坏标识符',async()=>{
+  const sample='Two fixed-point solvers and three product lattices use policy_check().'
+  const got=await parts(sample)[0].translate(echo)
+  assert.match(got,/不动点求解器/)
+  assert.match(got,/乘积格/)
+  assert.match(got,/policy_check\(\)/)
+  assert.equal(await parts('The policy_checker runs on control_flow_edges.')[0].translate(echo),'The policy_checker runs on control_flow_edges.')
+})
+test('多个美元金额之间的普通句子仍可翻译，数学环境保持完整',async()=>{
+  const s='It costs $0. More detail follows. Total cost is $0.04. Given $x + 2 = y$, see [1, 20].'
+  const block=parts(s)[0]
+  assert.ok(block.input.includes('More detail follows.'))
+  assert.ok(!block.input.includes('x + 2'))
+  const result=await block.translate({translate:async v=>v.replace('More detail follows.','详见下文。')})
+  assert.ok(result.includes('$0.04')&&result.includes('$x + 2 = y$')&&result.includes('详见下文。'))
+})
+test('编程语言、工具名及缩写原样保留',async()=>{
+  const s='Use Python, TypeScript, Rust, Go, Zig and AST.'
+  const out=await parts(s)[0].translate({translate:async s=>s.toLowerCase()})
+  for(const name of ['Python','TypeScript','Rust','Go','Zig','AST']) assert.ok(out.includes(name),name)
+})
+test('没有撕裂复合词或普通换行词',()=>{
+  assert.equal(cleanPDF('control-\nplane fixed-\npoint inter-\nnal com-\nmit commit-\npinned pre-\nvious text.'),'control-plane fixed-point internal commit commit-pinned previous text.')
+  assert.equal(cleanPDF('The median is 12, 345⋆. Read [12, 345].'),'The median is 12,345⋆. Read [12, 345].')
+})
+test('导入只解析校订 JSON，忽略普通脚本并拒绝越界索引',()=>{
+  const html=obj=>'<script>badCode()</script><script type="application/json" id="leafread-review">'+JSON.stringify(obj)+'</script>'
+  const doc={format:'en-zh/1',pairs:[['A passage.','一段文字。']],groups:[['A passage.',[0]]]}
+  assert.deepEqual(parseReview(html(doc)),doc)
+  assert.throws(()=>parseReview('<script>badCode()</script>'))
+  assert.throws(()=>parseReview(html({...doc,groups:[['A',[5]]]})))
+  assert.throws(()=>parseReview(html({...doc,pairs:[['','坏记录']]})))
+})
+test('只复用相同的原文，大小写、否定词、数量或符号变化不命中',()=>{
+  const source='Rate is 2.7%.',translation='比率为 2.7%。'
+  const hit=reviewIndex({pairs:[[source,translation],['Read only.','只读。']],groups:[['Full text.',[0,1]]]})
+  assert.equal(hit('Rate is\n2.7%.')[0].corrected,translation)
+  for(const variant of ['Rate is not 2.7%.','Rate is 2.8%.','Rate is −2.7%.','Rate is 2.7.','rate is 2.7%.']) assert.equal(hit(variant),null)
+  assert.equal(hit('Full text.').length,2)
+  const mixed=alignReviewed('Rate is 2.7%. The text changed.',hit)
+  assert.equal(mixed[0].corrected,translation)
+  assert.equal(mixed[1].corrected,undefined)
+  assert.equal(mixed[1].original,'The text changed.')
+})
+test('同一原文有多条相互矛盾的校订时不替换',()=>{
+  const hit=reviewIndex({pairs:[['Same','甲'],['Same','乙'],['Same','甲']],groups:[]})
+  assert.equal(hit('Same'),null)
+})
+test('本机校订不会影响云端、其他语言或清除后的翻译',async()=>{
+  const world=testWorld()
+  const memo={pairs:[['Original sentence.','校订译文。']],groups:[]}
+  let saved=memo
+  world.chrome.storage={local:{get:async()=>({reviewMemory:saved})}}
+  const query=(target,cloud)=>world.planTranslation({text:'Original sentence.'},'en',target,cloud,new AbortController().signal)
+  assert.equal((await query('zh',false)).blocks[0].corrected,'校订译文。')
+  assert.equal((await query('zh',true)).blocks[0].corrected,undefined)
+  assert.equal((await query('fr',false)).blocks[0].corrected,undefined)
+  saved=undefined
+  assert.equal((await query('zh',false)).blocks[0].corrected,undefined)
 })
