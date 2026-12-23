@@ -37,12 +37,21 @@ async function getLocal(sourceLanguage, targetLanguage, signal, progress) {
     })
     try { engine = await create() }
     catch (e) {
-      // On cold startup Chrome can advertise a cached pair just before the
-      // translation service is ready. Retry once, never retry cloud requests.
-      if (availability !== 'available' || e.name !== 'NotSupportedError') throw e
-      await new Promise(resolve=>setTimeout(resolve,400))
-      pending.signal.throwIfAborted()
-      engine = await create()
+      // Chrome can report a cached pair as downloadable briefly during
+      // startup. Only retry creation after it confirms the pair is local.
+      if (e.name !== 'NotSupportedError') throw e
+      for (const delay of [250,500,900]) {
+        pending.signal.throwIfAborted()
+        await new Promise(resolve=>setTimeout(resolve,delay))
+        pending.signal.throwIfAborted()
+        const ready=await Translator.availability(pair)
+        pending.signal.throwIfAborted()
+        if (ready==='unavailable') break
+        if (ready!=='available') continue
+        engine = await create()
+        break
+      }
+      if (!engine) throw e
     }
   } catch (e) {
     signal.throwIfAborted()
@@ -176,7 +185,8 @@ async function planTranslation(item, requested, target, cloud, signal) {
       : [{original:group.text}]
     for (const unit of pieces) {
       if (unit.corrected) { blocks.push(unit); continue }
-      for (const block of parts(unit.original,cloud ? 3200 : 650,!cloud,from,target,technical,topics)) {
+      const whole = item.wholeSentences && !cloud && from==='en' && target==='zh'
+      for (const block of parts(unit.original,cloud ? 3200 : 650,!cloud,from,target,technical,topics,whole)) {
         blocks.push({...block,from,technical})
       }
     }

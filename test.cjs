@@ -645,7 +645,7 @@ test('PDF 上下文只导出主题开关，不转交相邻文本，不影响云�
   const w=testWorld()
   const context='Private context phrase. The C compiler builds the source code. The graph has vertices and edges.'
   const topics=w.documentTopics(context)
-  assert.deepEqual(Object.keys(topics).sort(),['graph','malware','measurement','network','programming'])
+  assert.deepEqual(Object.keys(topics).sort(),['ecosystem','forum','graph','learning','malware','measurement','media','network','permissions','programming'])
   assert.ok(topics.graph && topics.programming)
   assert.ok(Object.values(topics).every(v=>typeof v==='boolean'))
   const source='The team evaluated these functions on Tuesday.'
@@ -716,4 +716,300 @@ test('PDF 比较符附近编码损坏时提示核对，不从未知字形推断�
     assert.ok(damagedRelation(raw))
   }
   for (const raw of ['x ≠ y', 'a = b','a \n= b','x < 7', 'x \u0003 y']) assert.ok(!damagedRelation(raw))
+})
+
+test('区分问答网站与内存错误，区分论坛讨论串与工作线程',async()=>{
+  const src='A developer on Stack Overflow described a stack overflow in the service.'
+  let seen
+  const [block]=parts(src)
+  const zh=await block.translate({localModel:async s=>{
+    seen=s
+    return '一位开发者在'+s.match(/\[\d+\]/)[0]+'上描述了服务中的栈溢出。'
+  },fallback:()=>assert.fail('不应回退')})
+  assert.equal(block.original,src)
+  assert.ok(seen.includes('a stack overflow')&&!seen.includes('Stack Overflow'))
+  assert.equal(zh,'一位开发者在Stack Overflow上描述了服务中的栈溢出。')
+  assert.equal(lookupTerm('stack overflow'),'栈溢出')
+  assert.match(lookupTerm('Stack Overflow'),/问答网站/)
+  assert.equal(glossaryFor('The process terminated due to a stack overflow.').get('stack overflow'),'栈溢出')
+  assert.equal(repairTerms('A thread with two answers.','一个有两条回答的线程。'),'一个有两条回答的讨论串。')
+  assert.equal(repairTerms('The worker thread waited for replies.','工作线程等待回复。',{forum:true}),'工作线程等待回复。')
+  assert.ok(!glossaryFor('These threads acquire a mutex.',{forum:true}).has('threads'))
+})
+
+test('拨号与程序调用并存时不覆盖已有正确译文',()=>{
+  for (const [s,t] of [
+    ['The dialer requests permission before placing a call.','拨号器在发起通话前请求权限。'],
+    ['The API call initiates a phone call.','API 调用发起通话。'],
+    ['The mobile app requests permission to make a voice call.','移动应用申请语音通话权限。']
+  ]) assert.equal(repairTerms(s,t),t)
+  assert.equal(repairTerms('The system call requires a permission.','系统呼叫需要权限。'),'系统调用需要权限。')
+  assert.equal(glossaryFor('The app opens a dialer to initiate a call.').get('call'),'通话')
+  assert.equal(glossaryFor('The API call requires a permission.').get('API call'),'API 调用')
+})
+
+test('同一短词按学科和邻近搭配消歧，保留技术反例',()=>{
+  const {documentTopics}=require('./text.js')
+  const ui=documentTopics('The app displays a permission dialog and explains location access.')
+  const p=glossaryFor('This button dismisses the rationale.',ui)
+  assert.match(p.get('rationale'),/权限/)
+  assert.equal(p.get('dismisses'),'关闭')
+  assert.ok(!glossaryFor('The rationale behind the decision.',ui).has('rationale'))
+  assert.ok(!glossaryFor('We asked the model for a rationale.').has('rationale'))
+  assert.equal(glossaryFor('This package has many dependents.',{ecosystem:true}).get('dependents').includes('依赖'),true)
+  assert.ok(!glossaryFor('The insurance covers dependents.',{ecosystem:true}).has('dependents'))
+  assert.equal(glossaryFor('The sampling bias was small.',{media:true}).get('bias'),undefined)
+  assert.equal(repairTerms('Evaluation accuracy increased.','评估精度提高。',{learning:true}),'评估准确率提高。')
+  assert.equal(repairTerms('We report sensor accuracy.','我们报告传感器精度。',{learning:true}),'我们报告传感器精度。')
+  assert.equal(glossaryFor('We counted 52 downloads of just two packages.').get('52 downloads'),'52次下载')
+})
+
+test('数词、负号和维数的核对保留真错误，合法汉语数量不回退',async()=>{
+  for(const [en,zh] of [
+    ['We keep the top-6 entries.','我们保留前6项。'],
+    ['We use a 2-dimensional projection.','我们使用二维投影。'],
+    ['The layer is 1-dimensional.','该层是一维的。']
+  ]) {
+    assert.deepEqual(review(en,zh),[])
+    assert.equal(await parts(en)[0].translate({localModel:async()=>zh,fallback:()=>assert.fail('不应回退')}),zh)
+  }
+  for (const [en,zh] of [
+    ['The layer is 3-dimensional.','该层是二维的。'],
+    ['The gain was −4%.','增益为4%。'],
+    ['Keep the top-7 entries.','保留前6项。']
+  ]) assert.ok(review(en,zh).includes('数字或百分比'))
+})
+
+test('数字相同也要核对起点终点及变化幅度',()=>{
+  const cases=[
+    ['The rate fell from 42% to 21%.','比例从21%降至42%。','比例从42%降至21%。'],
+    ['Latency decreased by 11%.','延迟降至11%。','延迟下降了11%。'],
+    ['Accuracy increased to 94%.','准确率提高了94%。','准确率提高至94%。'],
+    ['The rate fell by 2.1%.','比例增加了2.1%。','比例下降了2.1%。']
+  ]
+  for (const [en,wrong,right] of cases) {
+    assert.ok(review(en,wrong).some(x=>/起始值|变化幅度/.test(x)),en)
+    assert.deepEqual(review(en,right),[],en)
+  }
+})
+
+test('统计不显著、证据不足和部分否定不可译成断言',()=>{
+  for(const [en,wrong,right] of [
+    ['We found no evidence that the cost increased.','我们证明了成本没有上升。','我们没有找到表明成本上升的证据。'],
+    ['We found no significant difference.','我们没有发现差异。','我们未发现显著差异。'],
+    ['We cannot rule out a delay.','我们可以排除延迟。','我们不能排除延迟。'],
+    ['None of the controls were enabled.','并非所有控件都已启用。','所有控件均未启用。'],
+    ['The event was associated with longer delays.','该事件导致了更长的延迟。','这一事件与延迟更长有关。']
+  ]) {
+    assert.ok(review(en,wrong).length,en)
+    assert.deepEqual(review(en,right),[],en)
+  }
+})
+
+test('长句优先完整提交，正常短句和其他语种保留原分块方式',async()=>{
+  const w=testWorld(),signal=new AbortController().signal
+  const s='We evaluated the performance of '+('different models, '.repeat(38))+'and their variants under identical conditions.'
+  assert.ok(s.length>650 && s.length<1200)
+  const plan=async (wholeSentences,from='en')=>w.planTranslation({text:s,paper:true,wholeSentences},from,'zh',false,signal)
+  const full=await plan(true)
+  assert.equal(full.blocks.length,1)
+  assert.equal(full.blocks[0].original,s)
+  assert.ok((await plan(false)).blocks.length>1)
+  assert.ok((await plan(true,'fr')).blocks.length>1)
+  const long='An example with several clauses, '+s.repeat(2)
+  assert.equal(parts(long).map(b=>b.original).join('').replace(/\s/g,''),long.replace(/\s/g,''))
+})
+
+
+test('only 限定对象，排除 only if、not only 和方法本身',async()=>{
+  const compare=async (en,zh)=>{
+    let seen
+    const [block]=parts(en)
+    await block.translate({translate:async s=>{seen=s;return zh}})
+    assert.equal(block.original,en)
+    return seen
+  }
+  const en='Only complete entries were retained by checking the timestamps.'
+  const zh='通过检查时间戳，仅保留了完整的条目。'
+  assert.equal(await compare(en,zh),'By checking the timestamps, only complete entries were retained.')
+  assert.ok(review(en,'仅通过检查时间戳，才保留了完整条目。').includes('仅限的对象'))
+  for (const [s,t] of [
+    ['Only if the user agrees are records selected by applying this rule.','只有用户同意，才会通过应用该规则选择记录。'],
+    ['Only by checking the timestamps were entries retained.','只有通过检查时间戳才能保留条目。'],
+    ['Not only records were selected by applying this rule.','通过应用该规则选中的不只是记录。']
+  ]) assert.equal(await compare(s,t),s)
+})
+
+test('分清动作执行者，保留过去时和不确定性',()=>{
+  const w=testWorld()
+  const en='We check the information used by clients to select a server.'
+  assert.equal(w.focusedInput(en),'We check the information that clients use to select a server.')
+  for(const s of [
+    'We checked the information used by clients to select a server.',
+    'We check the information previously used by clients to select a server.',
+    'The data might be used by clients to select a server.',
+    'We identify which server is used by clients to process the request.'
+  ]) assert.equal(w.focusedInput(s),s)
+})
+
+test('上下限与百分点的正反例，包括同一数字指代不同组',()=>{
+  for(const [en,correct,opposite] of [
+    ['at least','至少','至多'],['at most','最多','不少于'],
+    ['no fewer than','不少于','低于'],['no more than','不超过','至少'],
+    ['not more than','不超过','超过'],['not less than','不低于','少于'],
+    ['more than','超过','小于'],['less than','低于','高于']
+  ]) for (const n of ['6','10.5%','21%']) {
+    const s='We recorded '+en+' '+n+'.'
+    assert.ok(!review(s,'我们记录了'+correct+n+'。').includes('上下限方向'),s)
+    assert.ok(review(s,'我们记录了'+opposite+n+'。').includes('上下限方向'),s)
+  }
+  assert.deepEqual(review('We selected at least 6 sites and at most 6 hosts.','我们选择了至少6个站点和至多6台主机。'),[])
+  assert.deepEqual(review('Latency fell by 12% and rose by 12%.','延迟下降了12%，又上升了12%。'),[])
+  assert.deepEqual(review('The difference was 4 percentage points.','相差4个百分点。'),[])
+  assert.ok(review('The difference was 4 percentage points.','相差4。').includes('百分比与百分点'))
+})
+
+test('保留带定位信息的引用，提醒抽取缺字，绝不猜测缺失的符号',async()=>{
+  const src='The results appear in [13, App. D] and [24, Sec. 2.3].'
+  const [block]=parts(src)
+  assert.equal(block.original,src)
+  const t=await block.translate({localModel:async s=>{
+    assert.doesNotMatch(s,/App\.|Sec\./)
+    return '结果见[10001]和[10002]。'
+  },fallback:()=>assert.fail('引文不应回退')})
+  assert.equal(t,'结果见[13, App. D]和[24, Sec. 2.3]。')
+  for (const broken of ['We report the difference between and the other condition.', 'See [8, App.', 'The space is (U, V, ).']) {
+    assert.ok(review(broken,broken).includes('原文可能缺失的词或符号'))
+  }
+  assert.ok(!review('The space is (U, V, W).','空间为(U, V, W)。').length)
+})
+
+test('多个事件的计量单位不能落到实体上，提示中不留待补的省略号',()=>{
+  const g=glossaryFor('We compared 37 updates of three tools with 42 downloads of two libraries.')
+  assert.equal(g.get('37 updates'),'37次更新')
+  assert.equal(g.get('42 downloads'),'42次下载')
+  for(const [en,topics] of [['It works only if the user agrees.',{}],['A project forked from the original repository.',{programming:true}],['We measure sensitivity to changes during training.',{learning:true}]]) {
+    assert.ok([...glossaryFor(en,topics).values()].every(t=>!t.includes('…')))
+  }
+})
+
+test('对照多义词和依赖方向，不把统计或日常用词替换为软件术语',()=>{
+  const d=glossaryFor('We counted ten dependents of this library and only two direct dependencies.')
+  assert.equal(d.get('dependents'),'依赖方')
+  assert.equal(d.get('direct dependencies'),'直接依赖')
+  assert.ok(!glossaryFor('We asked participants about dependents covered by their family insurance.',{ecosystem:true}).has('dependents'))
+  assert.ok(!glossaryFor('Sensor accuracy dropped as ambient temperature rose.',{learning:true}).has('temperature'))
+  assert.ok(!glossaryFor('Our database replication experiment succeeded.').has('replication'))
+  assert.equal(repairTerms('The paper considers gender bias classification.','论文讨论性别偏差分类。',{media:true}),'论文讨论性别偏差分类。')
+  assert.equal(repairTerms('We measured numerical precision as well as model accuracy.','我们测量了数值精度和模型准确率。',{learning:true}),'我们测量了数值精度和模型准确率。')
+})
+
+
+test('Chrome 启动时只在确认语言包已就绪后自动恢复，不重复触发下载',async()=>{
+  const w=testWorld()
+  w.navigator={userActivation:{isActive:true}}
+  const events=[]
+  let count=0
+  w.Translator={
+    availability:async()=>{events.push('check');return events.length<4?'downloadable':'available'},
+    create:async()=>{
+      events.push('create')
+      if (++count===1) throw new DOMException('Cold start','NotSupportedError')
+      return {destroy(){},translate:async()=> '成功'}
+    }
+  }
+  const engine=w.engineFor('en','zh',false,false,new AbortController().signal,()=>{})
+  assert.equal(await engine.translate('Example'),'成功')
+  assert.deepEqual(events,['check','create','check','check','create'])
+})
+
+test('等待语言包时取消请求，或语言包仍未就绪，不创建第二个引擎',async()=>{
+  for(const stop of [true,false]){
+    const w=testWorld(),controller=new AbortController()
+    w.navigator={userActivation:{isActive:true}}
+    let created=0
+    w.Translator={
+      availability:async()=>'downloadable',
+      create:async()=>{
+        created++
+        if (stop) setTimeout(()=>controller.abort(),10)
+        throw new DOMException('Unavailable','NotSupportedError')
+      }
+    }
+    const e=w.engineFor('en','zh',false,false,controller.signal,()=>{})
+    await assert.rejects(e.translate('Example'),stop ? {name:'AbortError'} : /语言包未就绪/)
+    assert.equal(created,1)
+  }
+})
+
+test('Chrome 快译先核对每句中的数量与否定，再决定是否分句重译',async()=>{
+  const source='The committee read 28 proposals. It rejected 6 submissions.'
+  const calls=[]
+  const zh=await parts(source)[0].translate({translate:async s=>{
+    calls.push(s)
+    return s===source ? '委员会阅读了6份提案。委员会否决了28份申请。' :
+      s.includes('28') ? '委员会阅读了28份提案。':'委员会否决了6份申请。'
+  }})
+  assert.equal(calls.length,3)
+  assert.equal(zh,'委员会阅读了28份提案。委员会否决了6份申请。')
+  let n=0
+  await parts(source)[0].translate({translate:async s=>{n++;return '委员会阅读了28份提案。委员会否决了6份申请。'}})
+  assert.equal(n,1)
+})
+
+test('浏览器直译区分能访问与是否授权，不改动原文或受保护代码',async()=>{
+  const w=testWorld()
+  assert.equal(w.localInput('The system grants users access to files.'),'The system allows users to access files.')
+  assert.equal(w.localInput('They did not grant clients access to content.'),'They did not allow clients to access content.')
+  assert.equal(w.localInput('The grant program continues.'),'The grant program continues.')
+  assert.match(w.localInput('Defining a rule does not ensure enforcement.'),/does not ensure that the rule is enforced/)
+  assert.match(w.localInput('Existing scanners may miss new errors.'),/may fail to detect new errors/)
+  assert.equal(w.localInput('We miss working with our old tools.'),'We miss working with our old tools.')
+  const input='An auditor uses shell commands with `run_check()`.'
+  const [block]=parts(input)
+  const result=await block.translate({translate:async s=>s.replace('An auditor uses','审计员使用').replace('shell commands','外壳命令')})
+  assert.equal(block.original,input)
+  assert.match(result,/Shell 命令/)
+  assert.match(result,/`run_check\(\)`/)
+})
+
+test('快译按上下文区分人的脆弱性、程序漏洞及网络规则执行',()=>{
+  assert.equal(repairTerms('Personal vulnerability is related to emotional stress.','个人漏洞与情绪压力相关。'),'个人脆弱性与情绪压力相关。')
+  assert.equal(repairTerms('A software vulnerability exposed personal data.','软件漏洞暴露了个人数据。'),'软件漏洞暴露了个人数据。')
+  assert.equal(repairTerms('The routing policy requires enforcement.','路由政策要求执法。'),'路由政策要求执行。')
+  assert.equal(repairTerms('The police rely on law enforcement networks.','警方依靠执法网络。'),'警方依靠执法网络。')
+})
+
+test('快译修复术语时保护研究语境和标识符',async()=>{
+  const w=testWorld()
+  assert.equal(w.refine('Human-in-the-loop (HITL) approval is required.','需要人工循环 (HITL) 批准。',{}),'需要人工审批（HITL）。')
+  assert.equal(w.refine('We measure the accuracy of large language models.','测量大型语言模型的准确率。',{}),'测量大语言模型的准确率。')
+  assert.equal(w.refine('The commands calculate the size of a shell.','这些命令计算外壳的尺寸。',{}),'这些命令计算外壳的尺寸。')
+  assert.equal(w.localInput('We count all dependents of this module.'),'We count all downstream packages that depend on this module.')
+})
+
+
+test('浏览器快译按技术语境校正计数对象、课程和行政语境',()=>{
+  const w=testWorld()
+  assert.equal(w.localInput('We observed 24 updates of packages.'),'We observed 24 updates to packages.')
+  assert.equal(w.localInput('We observed two out six trials.'),'We observed two of the six trials.')
+  assert.equal(w.localInput('Applications grew out of research.'),'Applications grew out of research.')
+  assert.equal(repairTerms('A joint distribution.','关节分布。'),'联合分布。')
+  assert.equal(repairTerms('A stance detection model.','姿态检测模型。'),'立场检测模型。')
+  assert.equal(repairTerms('We studied a robotic arm.','机器人的关节分布。'),'机器人的关节分布。')
+  assert.equal(repairTerms('The library has new packages.','这个库有新包裹。',{ecosystem:true}),'这个库有新软件包。')
+  assert.equal(repairTerms('The delivery included two packages.','快递包含两个包裹。',{ecosystem:true}),'快递包含两个包裹。')
+})
+
+test('不将代码中的注入误译为医疗注射，保留非技术语境',()=>{
+  const w=testWorld()
+  assert.equal(w.refine('The audit identified an injection vulnerability.','审计识别了注射漏洞。',{}),'审计识别了注入漏洞。')
+  assert.equal(w.refine('The trial included an injection.','试验包含一次注射。',{}),'试验包含一次注射。')
+})
+
+test('调整严重性评级不等于实际降低严重程度',()=>{
+  const source='Reviewers revised the severity ratings of these issues.'
+  assert.equal(repairTerms(source,'评审员修改了问题的严重程度。'),'评审员修改了问题的严重程度评级。')
+  assert.equal(repairTerms(source,'评审员更改了严重程度评分。'),'评审员更改了严重程度评分。')
+  assert.equal(repairTerms('The impact decreased in severity.','影响的严重程度降低了。'),'影响的严重程度降低了。')
 })

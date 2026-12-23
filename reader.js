@@ -35,6 +35,7 @@
     .languages #hint{margin-left:auto;font-size:12px;color:#876221}
     #track{height:2px;background:#eef4f0;flex-shrink:0}
     #bar{height:2px;background:#159569;width:0}
+    #pending{padding:14px 21px;color:#45655b;background:#f3f9f6;font-size:13px}
     #scroll{overflow:auto;overscroll-behavior:contain;max-height:min(60vh,665px);padding:0 21px;user-select:text}
     article{font-size:16px;line-height:1.85;overflow-wrap:anywhere;white-space:pre-wrap;padding:17px 0;color:#142724}
     mark{background:#ffe8a7;border-radius:3px;color:#623400}
@@ -70,6 +71,7 @@
     <div id="track"><div id="bar"></div></div>
     <div id="pdfNote" role="alert" hidden>本页 PDF 文字层中，比较符号附近有无法识别的字符。请对照原页，或改选 LaTeX 源码。</div>
     <div id="scroll" tabindex="0" aria-label="翻译结果"></div>
+    <div id="pending" hidden></div>
     <div id="message" role="alert" hidden></div>
     <div id="ask" hidden><span></span><nav><button id="cancel">取消</button><button id="confirm">发送并精译</button></nav></div>
     <footer><span id="status" role="status"></span><nav>
@@ -236,6 +238,7 @@
     request?.abort()
     request = new AbortController()
     const {signal} = request
+    $('pending').hidden=true
     const progress = value => { if (!signal.aborted) status(value) }
     output = []
     scroll.replaceChildren()
@@ -271,10 +274,26 @@
         : '没有找到可阅读的正文，请直接划选页面文字。')
       return
     }
+    const pending=$('pending')
+    const started=Date.now()
+    const tick=()=>{
+      if (signal.aborted) return
+      pending.hidden=false
+      const seconds=Math.floor((Date.now()-started)/1000)
+      pending.textContent='正在翻译，译文将按段显示'+(seconds ? ' · '+seconds+' 秒' : '…')
+    }
+    tick()
+    const timer=setInterval(tick,1000)
+    const done=()=>{
+      clearInterval(timer)
+      signal.removeEventListener('abort',done)
+      if (!signal.aborted) pending.hidden=true
+    }
+    signal.addEventListener('abort',done,{once:true})
     let name = cloud ? 'DeepSeek' : '本机'
     progress('正在识别语言…')
     try {
-      const plan = await planTranslation({...item,reverse},$('from').value,$('to').value,cloud,signal)
+      const plan = await planTranslation({...item,reverse,wholeSentences:true},$('from').value,$('to').value,cloud,signal)
       signal.throwIfAborted()
       const {source,target,mixed,blocks,uncertain} = plan
       if ($('from').value === 'auto') {
@@ -330,8 +349,9 @@
         $('retry').hidden = false
       } else {
         const count = blocks.filter(block=>block.corrected).length
-        status(count === blocks.length ? '本机校订 · 已完成' : count ? '本机 · '+count+' 处校订' : name+' · 已完成')
         if (model?.fallbacks) status('已完成 · '+model.fallbacks+' 段改用 Chrome')
+        else if (count===blocks.length) status('本机校订 · 已完成')
+        else status(name+' · 已完成'+(count ? ' · '+count+' 处校订' : ''))
         $('copy').disabled = !output.length
       }
     } catch (e) {
@@ -341,6 +361,7 @@
       $('retry').hidden = false
       message(e.message || '翻译失败，请重试。')
     } finally {
+      done()
       if (!signal.aborted && cloud) $('fine').disabled = false
     }
   }

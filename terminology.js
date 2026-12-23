@@ -9,23 +9,23 @@ const leafTerms = (() => {
     'alarm','alert','algorithm','alias','alignment','allocator','analysis','analyst','analyzer',
     'annotation','answer','api','app','application','approach','architecture','argument','arm',
     'artifact','assertion','asset','assignment','assistant','assumption','attack','attacker','attempt',
-    'attribute','audit','authenticator','author','authority','autoencoder','average','base','batch',
+    'attribute','audit','authenticator','author','authority','autoencoder','average','base','batch','bias',
     'binary','block','blocker','blocklist','board','body','botnet','bound','boundary','branch','breach',
-    'broker','browser','bucket','budget','buffer','bug','bypass','cache','call','callback','capability',
+    'broker','browser','bucket','budget','buffer','bug','bypass','cache','call','callback','candidate','capability',
     'case','cast','category','certificate','chain','challenge','change','channel','check','checker',
     'checkpoint','chip','class','classifier','client','cluster','codebase','codebook','coder',
     'coefficient','collector','command','comment','commit','committee','compiler','component',
-    'compromise','computation','concept','concern','condition','configuration','confirmation',
+    'compartment','compromise','computation','confounder','concept','concern','condition','configuration','confirmation',
     'connection','constraint','consumer','container','context','contract','contribution','control',
     'controller','cookie','core','corpus','correlation','count','counter','counterexample','crate',
     'credential','criterion','curve','cycle','dashboard','database','dataset','decision','declaration',
-    'default','defense','definition','delay','dependency','deployment','description','descriptor',
+    'default','defense','definition','delay','dependency','dependent','deployment','description','descriptor',
     'design','detector','developer','device','diagram','dimension','direction','directory',
     'disassembler','discovery','dispatcher','distance','distribution','document','domain','dominator',
     'downcast','driver','duration','edge','effect','element','email','embedding','endpoint','engine',
     'ensemble','entry','environment','epoch','error','estimate','estimator','evaluation','event',
     'example','exception','execution','experiment','expert','expression','extension','extractor',
-    'factor','failure','family','feature','field','file','filter','fingerprint','fix','flag','flaw',
+    'factor','failure','family','feature','field','file','filter','fingerprint','fix','flag','fork','flaw',
     'flow','form','format','formula','frame','framework','function','gate','gateway','gesture','goal',
     'grant','graph','group','guarantee','guard','guardrail','guide','guideline','handler','handshake',
     'harness','hash','head','header','hook','host','hostname','hyperparameter','hypervisor','hypothesis',
@@ -37,15 +37,15 @@ const leafTerms = (() => {
     'limitation','line','link','list','load','location','lock','lockfile','log','login','logout',
     'lookup','loop','machine','manager','manifest','manufacturer','map','mapping','matcher','matrix',
     'measurement','mechanism','memory','message','method','metric','microbenchmark','microcontroller',
-    'mismatch','miss','mode','model','module','monitor','mutex','name','nameserver','namespace',
+    'mismatch','miss','mode','model','moderator','module','monitor','mutex','name','nameserver','namespace',
     'negative','neighbor','network','node','notification','number','object','objective','obligation',
-    'observation','observer','operation','operator','opportunity','option','order','outcome','output',
+    'observation','observer','operation','operator','opportunity','option','order','outcome','outlet','output',
     'owner','package','page','pair','parameter','parser','participant','party','pass','passkey',
     'passphrase','password','patch','path','pathway','pattern','period','permission','phone','pipeline',
-    'plane','platform','point','pointer','policy','pool','population','port','positive','postdominator',
+    'plane','platform','point','pointer','policy','pool','population','port','positive','post','postdominator',
     'prediction','predictor','preference','prefix','primitive','principle','privilege','problem',
     'procedure','process','processor','product','profile','program','project','prompt','property',
-    'protocol','provider','proxy','publication','purpose','query','question','queue','range','rate',
+    'protocol','provider','proxy','publication','purpose','query','question','queue','range','rate','rationale',
     'read','record','recording','reduction','reference','region','register','registration','registry',
     'relation','relationship','release','report','repository','representation','request','requirement',
     'resolver','resource','respondent','response','restriction','result','review','reviewer','risk',
@@ -168,6 +168,7 @@ const leafTerms = (() => {
   })
 
   function lookupTerm(text) {
+    if (text==='Stack Overflow') return 'Stack Overflow（开发者问答网站）'
     if (Object.hasOwn(acronyms,text)) return text+' · '+acronyms[text]
     if (text.length > 160) return
     const exact=variants.get(text.toLowerCase())
@@ -224,7 +225,21 @@ const leafTerms = (() => {
     'data minimization principle': /数据最小化原理/g,
     'native service': /本机服务/g,
     'native app': /本机应用(?:程序)?/g,
-    'breaking change': /突破性变化/g,
+    'breaking change': /突破性变化|中断(?:变化|更改|变更)|重大(?:变化|更改)/g,
+    'stance detection': /姿态检测|姿势检测/g,
+    'formal verification': /正式验证|正式核查/g,
+    'joint distribution': /关节分布/g,
+    'machine unlearning': /机器的?删除学习|机器取消学习|机器反学习|\bmachine unlearning\b/gi,
+    'membership inference attack': /会员(?:推理|推断)攻击/g,
+    'property inference attack': /财产(?:推理|推断)攻击/g,
+    'saliency map': /显[著着]图|显著地图/g,
+    'distributed training': /分布式培训/g,
+    'inference risk': /推理风险/g,
+    'private computation': /私人计算|私有计算/g,
+    'human moderator': /人工调节器|人类调节器/g,
+    'private fork': /(?:私人|私有)(?:分叉|分支|叉子)(?!仓库)/g,
+    'softmax temperature': /软最大温度/g,
+    'privacy resignation': /隐私(?:辞职|顺从|辞呈)/g,
     'artificial intelligence': /人造智能/g,
     'android flavor': /Android\s*风格/gi,
     'ratings count': /评分(?!数量|次数|总数)(?=最高|最多)/g,
@@ -317,6 +332,24 @@ const leafTerms = (() => {
     'selection bias': /选择偏见/g,
     'sampling bias': /采样偏见|抽样偏见/g
   }
+
+  // A page can disambiguate a short selection. Pass only booleans, and
+  // let an explicit local use (e.g. a worker thread) override the topic.
+  function contextSenses(s, page={}) {
+    const forum = (page.forum || /\b(?:Stack Overflow|Stack Exchange|Q&A|forums?|discussion threads?|replies|upvotes?|subreddits?|tweets?|Reddit|blog posts?)\b/i.test(s) ||
+      /\bthreads?\b/i.test(s) && /\b(?:answers?|discuss\w*|participants?|popular|comment\w*)\b/i.test(s)) &&
+      !/\b(?:thread[- ](?:local|safe|pool|scheduler)|running threads?|worker threads?|multithread\w*|mutex|concurrency|cores?|spawn\w*|pthread\w*)\b/i.test(s)
+    const permissions = page.permissions || /\b(?:permissions?|grant access|access requests?|authori[sz]ation dialog)\b/i.test(s)
+    const ecosystem = page.ecosystem || /\b(?:npm|PyPI|package (?:manager|ecosystem|registry)|software packages?)\b/i.test(s) ||
+      (/\b(?:packages?|modules?|libraries|library|components?)\b/i.test(s) && /\b(?:dependents?|downstream|dependencies|depends on)\b/i.test(s))
+    const learning = page.learning || /\b(?:machine learning|deep learning|neural networks?|training (?:data|sets?|samples?)|federated learning|ML models?|DNNs?|classifiers?|distillation|backpropagation)\b/i.test(s)
+    const media = page.media || /\b(?:political|partisan|media bias|ideological|left.{0,12}cent(?:er|re).{0,12}right)\b/i.test(s)
+    return {forum,permissions,ecosystem,learning,media}
+  }
+
+  const telephony = /\b(?:(?:phone|voice|telephone|video|conference|emergency|incoming|outgoing) calls?|dialer|dialling|dialing|telephony|ACTION_DIAL|CALL_PHONE|phone numbers?)\b/i
+  const programmingCall = /\b(?:function|method|system|API|library|procedure) calls?\b/i
+
   function repairTerms(source, result, topics={}) {
     if (/\b(?:compil(?:e|ed|es|ing)) (?:a |an |the |our |several )?(?:\w+ ){0,3}datasets?\b/i.test(source)) {
       result=result.replace(/编译(?=了?[^，。；]{0,12}数据集)/g,'构建')
@@ -449,7 +482,7 @@ const leafTerms = (() => {
         .replace(/(?:用户)?配置文件/g,'用户资料')
     }
     if (/\b(?:API[s]?|method|function|caller|arguments?|privileged contexts?|invocation|permissions?|system calls?|security exception)\b/i.test(source) &&
-        /\bcalls?\b/i.test(source) && !/\b(?:video|conference|phone|voice|telephone|emergency|incoming|outgoing) calls?\b/i.test(source)) result=result.replace(/呼叫|通话/g,'调用')
+        /\bcalls?\b/i.test(source) && !telephony.test(source)) result=result.replace(/呼叫|通话/g,'调用')
     if (/\b(?:policy|policies)\b/i.test(source) && !/\b(?:insur\w*|coverage limits?|deductible|premiums?|liability|medical care|payout|claim settlement)\b/i.test(source)) {
       if (/\b(?:privacy|disclosure|vendors?|device|data collection|policy coverage|policy document|policy analysis)\b/i.test(source)) result=result.replace(/保单/g,'政策').replace(/政策覆盖率/g,'政策覆盖范围')
       if (/\b(?:security|access|permissions?|enforcement|authorization)\b/i.test(source)) result=result.replace(/保单/g,'策略')
@@ -474,6 +507,63 @@ const leafTerms = (() => {
     if (/\b(?:software|api|code|version|platform|browser|library|sdk|support)\b/i.test(source) && /\bbreaking changes?\b/i.test(source)) result=result.replace(/突破性变化|破坏性的?更改/g,'不兼容变更')
     if (/\b(?:software|operating|enterprise|legacy|service|vendors?|deploy\w*|industry|support)\b/i.test(source) && /\bend.of.life systems?\b/i.test(source)) result=result.replace(/报废系统|生命周期终结系统/g,'已停止支持的系统')
     if (/\b(?:permissions?|checks?|API|code|functions?|UID|software)\b/i.test(source) && /\binstruments? (?:the |a |our )?(?:system|process|function|program|kernel)\b/i.test(source)) result=result.replace(/对(系统|进程|函数|程序|内核)进行(?:仪器|配置)/g,'对$1进行插桩')
+    if (/\b(?:network|routing|prefixes|ROV|RPKI|BGP|ASes)\b/.test(source) && !/\b(?:law enforcement|police|regulat\w*|governments?)\b/i.test(source)) {
+      if (/\benforcement\b/i.test(source)) result=result.replace(/执法/g,'执行')
+      if (/\borigin AS(?:es)?\b/.test(source)) result=result.replace(/(?:不同)?起源的\s*AS(?:es)?/g,m=>m.startsWith('不同')?'不同的源 AS':'源 AS')
+    }
+    if (/\b(?:project|repository|maintainers?|software|GitHub|OSS|commits?)\b/i.test(source)) {
+      if (/\bCVE program\b/i.test(source)) result=result.replace(/CVE\s*程序/g,'CVE 项目')
+    }
+    if (/\b(?:interviews?|survey|participants?|respondents?|qualitative)\b/i.test(source) && !/\b(?:programming|source code|compil\w*)\b/i.test(source)) {
+      if (/\b(?:coding disagreements?|axial coding|open coding)\b/i.test(source)) result=result.replace(/代码分歧/g,'编码分歧').replace(/轴向编码/g,'主轴编码')
+      if (/\blisting survey\b/i.test(source)) result=result.replace(/(?:列出|列表式?)调查/g,'列举式调查')
+    }
+    if (/\b(?:psychological|emotional|mental health|personal|social)\b/i.test(source) && !/\b(?:software|code|systems?|CVE|security flaw)\b/i.test(source)) {
+      if (/\b(?:emotional|intangible|psychological|personal|social) vulnerabilit(?:y|ies)\b/i.test(source)) result=result.replace(/(无形|情感|情绪|心理|个人|社会)(?:的)?漏洞/g,'$1脆弱性')
+    }
+    // Lowering a severity rating need not change the underlying issue.
+    if (/\bseverity ratings?\b/i.test(source) && !/评级|评分|分级|等级|评定/.test(result)) {
+      result=result.replace(/严重程度/,'严重程度评级')
+    }
+    const sense=contextSenses(source,topics)
+    if (sense.forum && /\bthreads?\b/i.test(source) && !/\b(?:CPU|kernel|memory|processes|concurrent\w*|synchronization)\b/i.test(source)) {
+      result=result.replace(/线程/g,'讨论串')
+    }
+    if (telephony.test(source) && !programmingCall.test(source) && /\b(?:initiate|place|make|receive|end) (?:a |the )?calls?\b/i.test(source)) {
+      result=result.replace(/(发起|拨打|接听|结束)调用/g,'$1通话')
+    }
+    if (sense.permissions && /\brationales?\b/i.test(source) && !/\b(?:reasoning|chain of thought|LLMs?|rationale (?:for|behind|of)|principles?|theories)\b/i.test(source)) {
+      result=result.replace(/非(?:基本原理|理由)/g,'非权限说明文本').replace(/(?:基本)?原理/g,'权限用途说明')
+        .replace(/消除理由/g,'关闭权限用途说明').replace(/基本(?=措辞|信息的内容)/g,'权限说明')
+      if (/\buser-related features?\b/i.test(source)) result=result.replace(/用户相关功能/g,'与用户有关的特征')
+    }
+    if (sense.permissions && /\bpermission[- ]saving\b/i.test(source)) result=result.replace(/权限保存/g,'减少所需权限的')
+    if (sense.permissions && /\bspecificity\b/i.test(source) && /\b(?:design|details?|functionalit\w*|wording)\b/i.test(source)) result=result.replace(/特殊性|特异性/g,'具体程度')
+    if (sense.ecosystem && !/\b(?:physical|delivery|shipping|postage|telecom|subscription|pricing|meal|holiday|vacation|postal)\b/i.test(source)) {
+      if (/\bpackages?\b/i.test(source)) result=result.replace(/包装范围/g,'软件包影响范围').replace(/包裹|套餐|包装(?=数量)/g,'软件包')
+      if (/\bcompartments?\b/i.test(source)) result=result.replace(/隔间/g,'隔离区')
+      if (/\bvulnerabilities\b/i.test(source) && !/\b(?:personal|emotional|social)\b/i.test(source)) result=result.replace(/脆弱性/g,'漏洞')
+      if (/\b(?:a|the|its|their|of) reach\b/i.test(source) && !/\b(?:range|scope|extent|bounds?)\b/i.test(source)) result=result.replace(/(?<!影响)范围(?=为|是|达到)/g,'影响范围')
+    }
+    if (sense.ecosystem && /\bdependents\b/i.test(source) && !/\b(?:dependencies|dependency|depends? on|insurance|spouse|family)\b/i.test(source)) {
+      result=result.replace(/依赖项/g,'依赖方')
+    }
+    if ((sense.forum || /\b(?:posts?|accounts?|comments?|online|social media)\b/i.test(source)) && /\btrolls?\b/i.test(source)) result=result.replace(/巨魔/g,'网络挑衅者')
+    if (/\b(?:experiment|paper|stud(?:y|ies)|results?|researchers?|datasets?|reproducibilit\w*)\b/i.test(source) && /\b(?:reproduc\w*|replicat\w*)\b/i.test(source) &&
+        !/\b(?:database|replica|storage|backup|files?|images?|copy|biological)\b/i.test(source)) result=result.replace(/复制(?=研究|了?[^。，；]{0,21}(?:报告|结果))/g,'复现')
+    if (/\b(?:models?|training|learning|classifier|datasets?|gradient)\b/i.test(source)) {
+      if (/\bmini?[- ]batch\b/i.test(source)) result=result.replace(/最小批量/g,'小批量')
+      if (/\bfederated\b/i.test(source)) result=result.replace(/联合设置/g,'联邦学习设置')
+      if (/\battribute and property inference\b/i.test(source)) result=result.replace(/属性和属性推理/g,'属性推断和性质推断')
+    }
+    if (/\b(?:classes?|courses?)\b/i.test(source) && /\b(?:attend\w*|took|taken|students?|programming course)\b/i.test(source)) result=result.replace(/门安全等级/g,'门安全课程')
+    if (sense.media && /\bbias (?:classification|labels?)\b/i.test(source) && !/\b(?:algorithmic|gender|racial|sampling|selection) bias\b/i.test(source)) {
+      result=result.replace(/(?:偏差|偏置|偏见)(?=分类|标签)/g,'政治倾向')
+    }
+    if (sense.media && /\bbias\b/i.test(source) && /\bfact[- ]checking\b/i.test(source)) result=result.replace(/偏差(?=和事实检查|与事实)/g,'政治倾向').replace(/事实检查/g,'事实核查')
+    if (sense.learning && /\baccurac(?:y|ies)\b/i.test(source) && !/\b(?:precision|measurement|numerical|floating[- ]point|timing|sensor|location|quantization|resolution|clock|GPS)\b/i.test(source)) {
+      result=result.replace(/精度/g,'准确率')
+    }
     const seen = new Set()
     for (const {key,zh} of termMatches(source)) {
       const pattern = misread[key] || misread[singularForms.get(key)]
@@ -501,7 +591,7 @@ const leafTerms = (() => {
       if (/^(?:login|logout|password|identity|cookie|browser|permission|adversary|attacker|profile|participant|threat|security|online|token|defense|defence|websites?|users?|session)s?$/.test(key)) continue
       let value=zh
       if (key==='in the wild' && /\b(?:animal|wildlife|nature|bird|forest)\w*\b/i.test(text)) continue
-      if (key==='stack overflow' && /\b(?:posts?|questions?|answers?|developers?|forums?|surveys?|online|website|threads?)\b/i.test(text)) continue
+      if (key==='stack overflow' && (term==='Stack Overflow' || /\b(?:posts?|questions?|answers?|developers?|forums?|surveys?|online|website|threads?)\b/i.test(text))) continue
       if (key==='power analysis' && /\b(?:power consumption|side.channel|hardware|physical)\b/i.test(text)) continue
       if (key==='codebook' && !/\b(?:coding|interview\w*|qualitative|raters?|researchers?)\b/i.test(text)) continue
       if (key==='ground truth' && learning) value='真实标注'
@@ -548,7 +638,7 @@ const leafTerms = (() => {
       include(/\bmain profiles?\b/i,'主用户资料')
       if (/\b(?:permissions?|UID|Binder)\b/.test(text)) include(/\bprofiles?\b/i,'用户资料')
     }
-    if (/\b(?:security exception|UID|API[s]?|caller|permission checks?|function|method)\b/i.test(text) && !/\b(?:voice|video|phone|conference) calls?\b/i.test(text)) {
+    if (/\b(?:security exception|UID|API[s]?|caller|permission checks?|function|method)\b/i.test(text) && !telephony.test(text)) {
       include(/\bcalls?\b/i,'调用')
       include(/\bcaller[s]?\b/i,'调用者')
       include(/\bdeputy\b/i,'代理')
@@ -622,7 +712,7 @@ const leafTerms = (() => {
       include(/\bauthenticate to (?:(?:the|a) )?websites?\b/i,'向网站验证自己的身份')
     }
     if (/\b(?:recall|precision)\b/i.test(text) && /\b(?:PRC|FPR|TPR|AUC|ROC|precision|recall|classification)\b/.test(text)) include(/\bRecall(?=\s+[A-Z])/,'召回率')
-    if (/\bonly if\b/i.test(text)) include(/\bonly if\b/i,'只有在……的条件下才')
+    if (/\bonly if\b/i.test(text)) include(/\bonly if\b/i,'仅当')
     if (/\b(?:survey|participants?|interviews?|research team|questionnaire|researchers?|qualitative)\b/i.test(text)) {
       include(/\bparticipants?\b/i,'参与者')
       if (!/\b(?:job|applicant|visa|work|hiring) interviews?\b/i.test(text)) include(/\binterviews?\b/i,'访谈')
@@ -644,7 +734,7 @@ const leafTerms = (() => {
     if (topics.programming && !/\b(?:medical|business|proxy function|core function|mathematical|features?|functionalit\w*)\b/i.test(text)) {
       include(/\bfunctions?\b/i,'函数')
       include(/\blexically\b/i,'在词法层面')
-      include(/\bforked from\b/i,'由……派生而来')
+      include(/\bforked from\b/i,'派生自')
     }
     if (topics.network && !/\b(?:application|research|frequency|problem|software|security) domains?\b/i.test(text)) include(/\bdomains?\b/i,'域名')
     if (topics.measurement && /\btraces?\b/i.test(text)) include(/\btiming\b/i,'时间信息')
@@ -656,10 +746,78 @@ const leafTerms = (() => {
     if (/\b(?:staff|workers?|employees?|roles?|jobs?)\b/i.test(text)) include(/\bnon[- ]desk\b/i,'非坐班')
     if (/\b(?:memory|allocator|heap|object|pointer)\b/i.test(text)) include(/\ballocation\b/i,'内存分配')
     if (/\b(?:sample|population|dataset|network|devices?|users?|components?|records?|data)\b/i.test(text)) include(/\ba (?:high|large) (?:fraction|proportion|ratio) of\b/i,'很大一部分')
+    const sense=contextSenses(text,topics)
+    if (sense.forum && !/\b(?:CPU|kernel|processes|synchronization|simultaneously|concurrent\w*|memory)\b/i.test(text)) {
+      include(/\bthreads?\b/i,'讨论串')
+      if (!/\b(?:HTTP|server|request|form|send|endpoint|GET)\b/i.test(text)) include(/\bposts\b(?! (?:the|its|a)\b)/,'帖子')
+    }
+    if (sense.media && !/\b(?:selection|measurement|sampling|gender|cognitive|algorithmic|racial|training|response|publication) bias\b/i.test(text)) {
+      if (/\b(?:political|bias (?:classification|labels?|prediction)|left.{0,20}right|media bias|fact[- ]checking)\b/i.test(text)) {
+        include(/\bbias\b/i,'政治倾向')
+        include(/\bbias classification\b/i,'政治倾向分类')
+      }
+    }
+    if (sense.forum || /\b(?:accounts?|social media|tweets?|forums?)\b/i.test(text)) {
+      include(/\btrolls?\b/i,'网络挑衅者')
+      include(/\btroll accounts?\b/i,'网络挑衅账号')
+    }
+    if (sense.permissions) {
+      if (/\b(?:apps?|Android|request\w*|grant\w*|access|den(?:ied|y)|revoke\w*|information|dialog|system|user|API)\b/i.test(text)) include(/\bpermissions?\b/i,'权限')
+      if (!/\b(?:chain of thought|chain-of-thought|reasoning|model-generated|LLMs?|rationale (?:for|behind|of))\b/i.test(text)) {
+        include(/\brationales?\b/i,'权限用途说明')
+        include(/\bnon-rationales?\b/i,'非权限说明文本')
+        include(/\bdismiss(?:es|ing|ed)?(?= (?:the |a |this )?(?:dialog|rationale|prompt|window|notification)\b)/i,'关闭')
+      }
+      include(/\bpermission[- ]saving\b/i,'减少权限需求的')
+      if (/\b(?:functionalit\w+|explanation|message|detail|rationale)\b/i.test(text)) include(/\bspecificity\b/i,'具体程度')
+    }
+    if (telephony.test(text) && !programmingCall.test(text)) include(/\bcalls?\b/i,'通话')
+    if (sense.ecosystem && !/\b(?:delivery|shipping|insurance|family|spouse|mailing|statistically dependent)\b/i.test(text)) {
+      include(/\bpackages?\b/i,'软件包')
+      include(/\bdependents\b/i,'依赖方')
+      include(/\bdirect dependents\b/i,'直接依赖方')
+      include(/\bdependencies\b/i,'依赖项')
+      include(/\b(?:is|are|was|were) depended (?:on|upon)\b/i,'被其他软件包依赖')
+      if (/\b(?:their|its|our|a|the|of|package|total|maximum|measuring|measure|average) reach\b/i.test(text)) include(/\breach\b/i,'影响范围')
+      include(/\bcompartments?\b/i,'隔离区')
+    }
+    if (sense.learning || learning) {
+      if (!/\b(?:measurement|clock|location|numerical|timing|sensor) accuracy\b/i.test(text)) include(/\baccurac(?:y|ies)\b/i,'准确率')
+      include(/\bmaxpooling\b/i,'最大池化')
+      if (/\b(?:pooling|maxpooling|convolut\w+)\b/i.test(text)) include(/\bkernel size\b/i,'核大小')
+      if (!/\b(?:grades?|scor\w+|exams?|homework|feedback)\b/i.test(text)) include(/\bmarking\b/i,'标记')
+      if (/\b(?:model|training|learning|aggregation|federated)\b/i.test(text)) include(/\bclient[- ]specific\b/i,'客户端特有的')
+      if (/\b(?:property inference|attribute inference)\b/i.test(text)) include(/\bdistributional inference\b/i,'分布推断')
+    }
+    if (sense.learning && /\b(?:models?|DNNs?|neural networks?|classification|distillation)\b/i.test(text) && !/\b(?:device|processor|CPU|room|sensor|ambient|power)\b/i.test(text)) include(/\btemperature\b/i,'温度参数')
+    if (/\b(?:processor|ISA|privilege|enclave|CPU|operating system|hardware|interrupt|trusted runtime|OS|SGX)\b/i.test(text)) {
+      include(/\benclaves?\b/i,'飞地')
+      include(/\b(?:raise|raising|raises|raised) (?:a )?traps?\b/i,'触发陷阱')
+    }
+    if (/\b(?:paper|study|experiment|generalizability|results?|scientific|reproducibilit\w*)\b/i.test(text) &&
+        !/\b(?:data|database|server|file|storage|state|VM) replication\b/i.test(text)) include(/\breplication\b/i,'复现')
+    include(/\bbenchmarking(?= (?:[\w-]+ ){0,3}performance\b)/i,'基准测试')
+    include(/\b(?:paper|article) coding\b/i,'文献编码')
+    if (/\b(?:research|study|approaches|methods|experiment\w*)\b/i.test(text)) include(/\bfor (?:replication|reproducibility) and generalizability\b/i,'以评估其可复现性与可推广性')
+    if (/\b(?:interrupts?|processor|emulator|instruction set)\b/i.test(text) && !/\b(?:memory|area|size|power|storage|carbon|energy)\b/i.test(text)) include(/\bfootprint\b/i,'执行足迹')
+    if (/\b(?:training|classifier|neural network|data augmentation)\b/i.test(text)) include(/\bmin-batch\b/i,'小批量')
+    if (/\b(?:data|samples?|records?|files?) upon (?:the )?request of their owners\b/i.test(text)) include(/\btheir owners\b/i,'这些数据的所有者')
+    if (/\b(?:hypothesis test|privacy|differential privacy)\b/i.test(text)) include(/\boperational interpretation\b/i,'操作层面的解释')
+    if (/\b(?:app|participant|permission|click|button|UI|setting|notification|user|survey|participants|users)\b/i.test(text) &&
+        !/\b(?:conversation|chat|dialogue|spoken|language|speech|agent)\b/i.test(text)) include(/\bdialogs?\b/i,'对话框')
+    if (/\b(?:machine learning|study|survey|participants?|research)\b/i.test(text)) include(/\busefulness\b/i,'实用性')
+    // Attach the number to the event, not to its object: a hundred
+    // invocations of a function need not imply a hundred functions.
+    const events = /(?<![\w.,-])(\d+(?:,\d{3})*) (updates|releases|downloads|installations|runs|executions|invocations|occurrences|measurements|observations|visits|uses|accesses|instances|versions|copies) of\b/gi
+    for (const event of text.matchAll(events)) {
+      const classifiers={updates:'次更新',releases:'次发布',downloads:'次下载',installations:'次安装',runs:'次运行',executions:'次执行',invocations:'次调用',occurrences:'次出现',measurements:'次测量',observations:'次观测',visits:'次访问',uses:'次使用',accesses:'次访问',instances:'个实例',versions:'个版本',copies:'份副本'}
+      include(new RegExp('\\b'+event[1]+' '+event[2]+'\\b'),event[1]+classifiers[event[2].toLowerCase()])
+    }
+
     return glossary
   }
 
-  return {terms, variants, acronyms, lookupTerm, termMatches, replaceTerms, repairTerms, glossaryFor}
+  return {terms, variants, acronyms, lookupTerm, termMatches, replaceTerms, repairTerms, glossaryFor, contextSenses}
 })()
 
 if (typeof module !== 'undefined') module.exports = leafTerms

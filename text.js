@@ -77,7 +77,7 @@ function documentTopics(text='') {
   const network = /\b(?:TCP|DNS|URL|hostnames?|IP addresses?|proxy networks?|network traffic|cellular network)\b/i.test(s)
   const malware = /\b(?:malware|antivirus|trojans?|goodware|botnets?|ransomware)\b/i.test(s)
   const measurement = /\b(?:traces?|dataset|logs?|measurement)\b/i.test(s) && /\b(?:tracking|clicks?|browsing|privacy|malware|traffic)\b/i.test(s)
-  return {graph,programming,network,malware,measurement}
+  return {graph,programming,network,malware,measurement,...contextSenses(s)}
 }
 function pdfTopics(layer) {
   if (!layer) return
@@ -128,7 +128,7 @@ function selection(scope) {
 }
 
 // Keep math, command arguments that identify references, URLs and citations intact.
-const protectedText = /`[^`\n]+`|\\begin\{(align\*?|equation\*?|displaymath|gather\*?)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?![\s$])(?:\\.|[^$\\\n])+?(?<![\s\\])\$(?!\d)|\$\s+(?!\d+\s+[a-z]{2,})(?:\\.|[^$\\\n]){1,500}?\s+\$(?!\d)|\$\s?\d[\d,]*(?:\.\d+)?(?:[KMB]\b)?|\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|url|begin|end|texttt|input|includegraphics)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})+|\\(?:[a-zA-Z]+\*?|.)|https?:\/\/[^\s}]+|\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]/g
+const protectedText = /`[^`\n]+`|\\begin\{(align\*?|equation\*?|displaymath|gather\*?)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?![\s$])(?:\\.|[^$\\\n])+?(?<![\s\\])\$(?!\d)|\$\s+(?!\d+\s+[a-z]{2,})(?:\\.|[^$\\\n]){1,500}?\s+\$(?!\d)|\$\s?\d[\d,]*(?:\.\d+)?(?:[KMB]\b)?|\\(?:[a-zA-Z]*cite[a-zA-Z]*|[a-zA-Z]*ref|label|url|begin|end|texttt|input|includegraphics)\*?(?:\[[^\]]*\])*(?:\{[^{}]*\})+|\\(?:[a-zA-Z]+\*?|.)|https?:\/\/[^\s}]+|\[\s*\d+(?:\s*[,–-]\s*\d+)*(?:,\s*(?:App|Sec|Fig|Eq|Ch|pp?)\.?\s+[A-Z\d]+(?:[.–-][A-Z\d]+)*)?\s*\]/g
 
 const headings = {
   abstract:'摘要', introduction:'引言', background:'背景', motivation:'研究动机',
@@ -144,7 +144,7 @@ function academicHeading(text) {
   return Object.hasOwn(headings,name) ? match[1]+headings[name] : ''
 }
 
-const {terms, variants, acronyms, lookupTerm, termMatches, replaceTerms, repairTerms, glossaryFor} =
+const {terms, variants, acronyms, lookupTerm, termMatches, replaceTerms, repairTerms, glossaryFor, contextSenses} =
   typeof module !== 'undefined' ? require('./terminology.js') : leafTerms
 
 // Let Chrome see the grammar of terms it already handles well. Apply narrow
@@ -216,6 +216,21 @@ function comparisonInput(text) {
     (_,amount,direction)=>'at most '+amount+(/less|lower/i.test(direction)?' lower':' higher')+' than')
 }
 
+// Moving a final "by ...ing" phrase ahead of a passive clause keeps
+// "only" with the affected objects. Never change the displayed source.
+function focusedInput(text) {
+  const s=comparisonInput(text).replace(
+    /(^|[.!?]\s+)Only (?!if\b|when\b|by\b|after\b|before\b|then\b|once\b|through\b|in\b|with\b|under\b|during\b|until\b)([\w+ -]{2,75}?) ((?:are|were|was|is) (?:selected|classified|flagged|identified|marked|detected|counted|included|processed|tested|retained)) by ((?:applying|using|comparing|leveraging|checking|filtering|matching|running|examining) [\w+ -]{2,100})(?=[.;!?]|$)/g,
+    '$1By $4, only $2 $3')
+  // Attach a purpose clause to its explicit agent. Avoid introducing
+  // a tense or subject into descriptions of past or hypothetical events.
+  if (!/^We (?:use|evaluate|measure|inspect|assess|analyze|study|consider|collect|reduce|check|identify) [\w -]+ (?:used|exploited|leveraged) by /.test(s) ||
+      /\b(?:used to|last|could|might|would|never|not|will|were|was|is|are|be|being|been|gets?|got|often|also|\w+ly)\b/i.test(s)) return s
+  const present={used:'use',exploited:'exploit',leveraged:'leverage'}
+  return s.replace(/\b(used|exploited|leveraged) by (users|developers|adversaries|attackers|auditors|researchers|analysts|participants|maintainers|applications|apps|operators|vendors|clients|servers) to (?=[a-z]+\b)/,
+    (_,verb,subject)=>'that '+subject+' '+present[verb]+' to ')
+}
+
 function comparisonRisk(source, result) {
   for (const m of source.matchAll(/\b(\d+(?:\.\d+)?)\s*(%|percentage points?)\s+(higher|more|greater|less|lower)\s+than\b/gi)) {
     const n=m[1].replace('.','\\.')
@@ -230,7 +245,24 @@ function comparisonRisk(source, result) {
 }
 
 function localInput(s) {
-  s=comparisonInput(s)
+  s=focusedInput(s)
+    .replace(/\b(\d+(?:,\d{3})*) updates of (?=(?:[\w-]+ ){0,3}(?:packages?|libraries|modules?|applications?|tools?|services?|systems?|devices?)\b)/gi,'$1 updates to ')
+    .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|\d+) out (?!of\b)(one|two|three|four|five|six|seven|eight|nine|ten|\d+) (?=(?:datasets?|participants?|users?|models?|experiments?|trials?|samples?|studies)\b)/gi,'$1 of the $2 ')
+  // Give the browser explicit grammatical roles. Keep the user's source
+  // and protected literals intact, including negation and quantifiers.
+  s=s.replace(/\b(declaring|defining|specifying) (a|the) ((?:access |security |authorization |approval )?)(policy|rule) does not (guarantee|ensure) enforcement\b/gi,
+      '$1 $2 $3$4 does not $5 that the $4 is enforced')
+    .replace(/\b(analysers|analyzers|detectors|scanners|rules|trackers|tools|models|classifiers|methods|tests|checks) (often |sometimes |may |can )?miss (?=(?:cross[- ]|skipped |unseen |subtle |new |known |critical |bugs?\b|defects?\b|cases?\b|changes?\b|errors?\b|vulnerabilit|issues?\b))/gi,
+      '$1 $2fail to detect ')
+    .replace(/\b(grant|grants|granted|granting) ((?:[\w-]+ ){0,4}(?:users?|models?|agents?|developers?|clients?|applications?|apps?|services?|processes?)(?: \([A-Z][A-Za-z0-9-]{1,14}\))?) access to\b/gi,
+      (_,verb,who)=>({grant:'allow',grants:'allows',granted:'allowed',granting:'allowing'}[verb.toLowerCase()])+' '+who+' to access')
+    .replace(/\b(flags|checks|guards|hooks|handlers) go unwired or run\b/gi,'$1 are not connected, or they run')
+    .replace(/\bflags go unwired\b/gi,'flags are left unconnected')
+    .replace(/\b(?:uniformly at random|uniformly randomly)\b/gi,'randomly with equal probability')
+    .replace(/\b(attacks?) can be mounted\b/gi,'$1 can be launched')
+    .replace(/\bfor replication and generalizability\b/gi,'to assess their reproducibility and generalizability')
+    .replace(/\bdependents of (the|this|that|each) (package|library|module|component)\b/gi,'downstream packages that depend on $1 $2')
+    .replace(/\b(least|most) (?:frequently )?listed (?=(?:[\w-]+ ){0,3}(?:reasons|challenges|barriers|concerns|responses|problems|issues|options|answers)\b)/gi,'$1 frequently mentioned ')
   // Preserve exact additional counts, conditions and quantifier scope.
   s=s.replace(/\b(?:instruments?|instrumenting) (?:the |our )?((?:application|source|byte|compiled|program) code)\b/gi,
       (phrase,code)=>/ing /i.test(phrase)?'adding instrumentation to '+code:'adds instrumentation to '+code)
@@ -313,6 +345,8 @@ function preferNatural(source,result) {
   // Detect untranslated stretches without requiring acronyms to turn Chinese.
   if (/\b(?:[a-z]{2,} ){4,}[a-z]{2,}\b/.test(result) && /\p{Script=Han}/u.test(result)) return false
   if (missingNegation(source,result)) return false
+  const cited=[...source.matchAll(/\b([A-Z][a-z]{2,}(?:-[A-Z][a-z]+)?) et al\.(?=\s*\[\s*\d)/g)]
+  if (cited.length===1 && !result.includes(cited[0][1])) return false
   for (const id of source.match(identifiers)||[]) {
     if (/^(?:NEVER|NOT|NO|AND|IF|OR|ALL|ONLY|MUST|CAN|THE|WITH|OF|TO|AS|IN|IS|ON|TABLE|FIGURE|DO|IT|WE|BE|AN)$/.test(id)) continue
     if (/^[A-Z]{4,}$/.test(id) && /\b[A-Z]{4,} [A-Z]{4,}\b/.test(source)) continue
@@ -369,6 +403,38 @@ function refine(source, result, hints) {
     if (source.toLowerCase().includes(en)) result = result.replaceAll(from,to)
   }
   if (/\bAI agents?\b/i.test(source)) result = result.replace(/AI ?代理/g,'AI 智能体').replace(/人工智能代理/g,'人工智能体')
+  if (/\binjection vulnerabilit(?:y|ies)\b/i.test(source)) result=result.replace(/注射漏洞/g,'注入漏洞')
+  if (/\bvulnerable\b/i.test(source) && /\b(?:libraries|software|packages?|code|modules?)\b/i.test(source)) {
+    result=result.replace(/弱势(?=(?:和恶意|或恶意)?代码)/g,'存在漏洞的')
+  }
+  if (/\blarge language models?\b/i.test(source)) result=result.replace(/大型语言模型/g,'大语言模型')
+  if (/\bshell commands?\b/i.test(source)) result=result.replace(/外壳命令|壳命令/g,'Shell 命令')
+  if (/\bhuman[- ]in[- ]the[- ]loop\b/i.test(source)) {
+    result=result.replace(/人工循环|人在循环中|人类在环路中/g,'人在回路')
+    if (/\bhuman[- ]in[- ]the[- ]loop(?: \(HITL\))? approval\b/i.test(source)) {
+      result=result.replace(/人在回路\s*([（(]HITL[）)])?\s*(?:批准|审批)/g,(_,tag)=>'人工审批'+(tag?'（HITL）':''))
+    }
+  }
+  if (/\bgeneralizability\b/i.test(source)) result=result.replace(/普遍性/g,'可推广性')
+  if (/\b(?:research|experiment|approaches|study|generalizability)\b/i.test(source) && /\breplication\b/i.test(source) &&
+      !/\b(?:database|data|storage|state|server|file) replication\b/i.test(source)) result=result.replace(/可重复性/g,'可复现性')
+  if (/\b(?:approvals?|authori[sz]ation|enforcement|access control)\b/i.test(source)) {
+    if (/\bapproval (?:flags?|checks?|polic(?:y|ies)|rules?|requests?)\b/i.test(source)) result=result.replace(/批准(?=标志|标记|检查|政策|策略|规则|请求)/g,'审批')
+    result=result.replace(/审批政策/g,'审批策略')
+    if (/\bflags? (?:go|goes) unwired\b/i.test(source)) {
+      result=result.replace(/(标志|标记)(?:保持|仍然)?未连接/g,'$1未接入')
+        .replace(/(标志|标记)未接入，或在执行后运行/g,'$1未接入，或在执行后才生效')
+    }
+  }
+  if (/\bsilently allow(?:s)? failed checks?\b/i.test(source)) result=result.replace(/静默允许失败的?检查/g,'在检查失败时仍静默放行')
+  if (/\bcross[- ]file\b/i.test(source)) result=result.replace(/(?:Cross[- ]|交叉|跨[- ])文件/gi,'跨文件')
+  if (/\b(?:trackers?|analyzers?|detectors?|rules?|scanners?)\b/i.test(source) && /\bmiss(?:es)?\b/i.test(source)) {
+    result=result.replace(/(?:错过了?|漏掉了?)跳过的?检查/g,'无法发现被跳过的检查').replace(/\bMiss\s+(?=跨文件)/gi,'无法发现')
+  }
+  if (/\bmulti[- ]turn\b/i.test(source) && /\b(?:state|approval|agents?|LLMs?|session|dialogue|conversation)\b/i.test(source)) result=result.replace(/多回合/g,'多轮')
+  if (/\b(?:updates|downloads|installations|invocations) of\b/i.test(source)) {
+    result=result.replace(/(\d+)\s*个(?=更新|下载|安装|调用)/g,'$1 次')
+  }
   if (/\bLLMs\b/.test(source)) result = result.replace(/\bLLMS\b/g,'LLMs')
   if (/\bapproval rules?\b/i.test(source)) result = result.replaceAll('批准规则','审批规则')
   if (/\bon every path\b/i.test(source)) result = result.replaceAll('每条道路','每条路径')
@@ -569,7 +635,14 @@ const clipped = (src,dst) => {
   return words >= 12 && han < words*0.55 && dst.length < src.length*0.40
 }
 
-function parts(text, limit = 650, local = true, source = 'en', target = 'zh', technical = true, topics) {
+const retryFlags=new Set([
+  '数字或百分比','数值与单位','否定条件','目的与困难的关系','必要条件','部分与全部的区别',
+  '相对增幅、降幅或百分点','否定的适用范围','仅限的对象','不确定性','保护对象与威胁的关系',
+  '缺乏证据与证明不存在的区别','统计显著性','能否排除','全称否定与部分否定',
+  '相关性与因果关系','起始值与最终值','变化幅度与最终值','上下限方向','百分比与百分点'
+])
+
+function parts(text, limit = 650, local = true, source = 'en', target = 'zh', technical = true, topics, wholeSentences = false) {
   const useTerms = local && technical && source === 'en' && target === 'zh'
   const hints = useTerms ? {...subjectHints(text),topics} : null
   const saved = []
@@ -582,6 +655,22 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
     isDerivation(para) ? mask(para,para) : para.replace(protectedText,s=>mask(s,s))
   ).join('')
   if (useTerms) {
+    // A cited surname may also be an ordinary English word.
+    masked=masked.replace(/\b([A-Z][a-z]{2,}(?:-[A-Z][a-z]+)?) et al\.(?=\s*\[\d{5,}\])/g,
+      (phrase,name)=>mask(phrase,name+' 等人'))
+    // Preserve the website in prose even if the same passage also mentions a stack overflow.
+    if (/\b(?:on|from|visit\w*|use[ds]?|using|via|to|consult\w*|or|as) Stack Overflow\b|\b(?:participants?|developers?|forums?|posts?|questions?|answers?|documentation|website)\b/i.test(text)) {
+      masked=masked.replace(/\bStack Overflow\b/g,name=>mask(name,name))
+    }
+    // A cited product after a vendor possessive can contain ordinary
+    // words. Do not protect prose such as “the vendor's latest [revision]”.
+    masked=masked.replace(/\b([A-Z][A-Za-z0-9]+[’']s )([A-Za-z][\w.-]*(?: [\w.-]+){0,2})(?= \[\d{5,}\] (?:runtimes?|SDKs?|frameworks?|compilers?|libraries|library|toolkits?)\b)/g,
+      (_,vendor,name)=>vendor+mask(name,name))
+    // Lowercase package identifiers are easily read as common nouns.
+    if (topics?.ecosystem || /\b(?:npm|PyPI|software packages?)\b/i.test(text)) {
+      masked=masked.replace(/\b[a-z][a-z\d]+(?:-[a-z\d]+)+\b(?= (?:incident|(?:has|had) (?:a|an) (?:reach|dependency|version|popularity|vulnerability)|was (?:updated|removed|deprecated|published)|version \d))/g,
+        name=>lookupTerm(name) || /^(?:third-party|well-known|open-source|real-world|high-profile|cross-site|supply-chain|security-related|large-scale)$/.test(name) ? name : mask(name,name))
+    }
     // Keep labels and multi-part proper names intact through both passes.
     masked=masked.replace(/\b(?:[A-Z][a-z]+-){2,}[A-Z][a-z]+\b|\b[A-Z]\d{2,4}\s*\([A-Z][a-z]+,\s*[A-Z][a-z]+(?: [A-Z][a-z]+)?\)/g,
       token=>lookupTerm(token) ? token : mask(token,token))
@@ -611,18 +700,36 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
     if (chunk.trim()) blocks.push(chunk.trim())
     chunk = ''
   }
-  for (const paragraph of masked.split(/\n\s*\n/)) {
+  function sentenceSpans(paragraph) {
     // ICU can put a sentence boundary directly after the opening '['
     // in member access such as obj.[10001]. Never split an internal marker.
     const spans = []
     for (const {segment} of sentences.segment(paragraph.replace(/\s+/g,' '))) {
-      if (/\[\d*$/.test(spans.at(-1)||'') && /^\d*\]/.test(segment)) spans[spans.length-1]+=segment
+      const previous=spans.at(-1)||''
+      const abbreviation=source==='en' && /\b(?:e\.g|i\.e|Fig|Figs|Sec|Sect|Eq|Eqs|App|Alg|Dr|Prof|vs|cf|No)\.\s*$/i.test(previous)
+      if (abbreviation || (/\[\d*$/.test(previous) && /^\d*\]/.test(segment))) spans[spans.length-1]+=segment
       else spans.push(segment)
     }
+    return spans
+  }
+  for (const paragraph of masked.split(/\n\s*\n/)) {
+    const spans=sentenceSpans(paragraph)
     for (let segment of spans) {
       if (chunk.length + segment.length > limit) flush()
+      // Keep the usual short blocks. Give one unusually long sentence
+      // space of its own instead of sending a trailing clause separately.
+      if (wholeSentences && segment.length>limit && segment.length<=1200) {
+        chunk=segment
+        flush()
+        continue
+      }
       while (segment.length > limit) {
         let n = segment.lastIndexOf(' ', limit)
+        if (source==='en') {
+          const prefix=segment.slice(0,limit+1)
+          const boundary=Math.max(prefix.lastIndexOf('; '),prefix.lastIndexOf(': '),prefix.lastIndexOf(', '))
+          if (boundary>=limit/2) n=boundary+1
+        }
         if (n < limit / 2) {
           n = limit
           const open = segment.lastIndexOf('[', n)
@@ -678,6 +785,34 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
       if (useTerms && isDerivation(original)) return original
       if (!/\p{L}/u.test(input)) return tidy(restore(input))
       const ids = s => [...s.matchAll(marker)].map(m=>m[1]).sort().join(',')
+      const units=useTerms && /[.!?]\s/.test(input) ? sentenceSpans(input).map(s=>s.trim()).filter(Boolean) : []
+      const canSplit=units.length>1 && units.length<=6 && units.every(s=>/[a-z]{2,}/i.test(s))
+      // Totals can balance even when two results trade numbers or a
+      // negation moves to a different sentence. Check matched sentences
+      // in order. Legitimate joins and splits do not require 1:1 alignment.
+      function misplaced(whole) {
+        const translated=[...new Intl.Segmenter('zh',{granularity:'sentence'}).segment(whole)]
+        if (translated.length!==units.length) {
+          return translated.length<units.length && whole.length<input.length*0.23
+        }
+        return units.some((unit,i)=>{
+          const flags=review(restore(unit,false),translated[i].segment)
+          return flags.some(flag=>retryFlags.has(flag))
+        })
+      }
+      async function checkedNative(zh) {
+        if (canSplit && misplaced(zh)) {
+          const lines=[]
+          for (const unit of units) {
+            const en=restore(unit,false)
+            for (const part of parts(en,limit,true,source,target,technical,topics)) {
+              lines.push(await part.translate({translate:s=>engine.translate(s)}))
+            }
+          }
+          return lines.join('')
+        }
+        return guardRoles(original,zh,engine)
+      }
       // Give the local translation model natural syntax and a glossary,
       // not the Chrome engine's rewritten prose or its noun placeholders.
       // Retry with protected identifiers only if the first pass lost anchors.
@@ -756,7 +891,15 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
         }
         return cells.join(' | ')
       }
-      const finish = s => tidy(useTerms ? refine(original,restoreNames(original,s),hints) : s)
+      const finish = s => {
+        if (!useTerms) return tidy(s)
+        let text=tidy(refine(original,restoreNames(original,s),hints))
+        if (/;\s*and\b/i.test(original)) text=text.replace(/；和(?=多轮|此外|最后|另一)/g,'；')
+        if (/\b(?:argument|caller|user|session) binding\b/i.test(original)) {
+          text=text.replace(/(存储|记录)省略(调用者或参数|调用者|参数|用户|会话)绑定/g,'$1未绑定$2')
+        }
+        return text
+      }
       // Technical prose competes with marker-heavy input for word order.
       // Never expose TeX, URLs or inline code to the plain-prose pass.
       const hard = /[`$\\]|https?:\/\/|\w+_\w+|@\d+\.\d+|[⟨\u{1D400}-\u{1D7FF}]|\b(?:fail[- ](?:open|closed)|use-after-free|threat model|adversarial examples?|fixed[- ]point|lattice|approval[- ]duty|taint|code coverage|denial of service|cross-site|npm audit|Yarn|grayware|goodware|eyes-free|[a-z]+ware families)\b/iu
@@ -771,16 +914,21 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
           const attempt = await engine.translate(localInput(naturalInput))
           if (ids(attempt)===ids(naturalInput)) {
             const direct=finish(restore(attempt))
-            if (preferNatural(original,direct)) return direct
+            if (preferNatural(original,direct)) return checkedNative(direct)
           }
         }
       }
-      if (useTerms && input!==original && original.length>=19 && original.length<=900 && !hard.test(original) && /[a-z]{3,}/.test(original)) {
+      // Do not let the free-prose pass undo a literal kept for display.
+      const named=useTerms && [...input.matchAll(marker)].some(([,i])=>{
+        const literal=saved[i-10001]?.[0]||''
+        return i-10001<protectedCount && /^(?:Stack Overflow|[a-z][a-z\d]+(?:-[a-z\d]+)+)$/.test(literal)
+      })
+      if (useTerms && !named && input!==original && original.length>=19 && original.length<=900 && !hard.test(original) && /[a-z]{3,}/.test(original)) {
         const direct = finish(await engine.translate(localInput(original)))
-        if (preferNatural(original,direct)) return guardRoles(original,direct.replace(/\[[\d\s、,–-]+\]/g, r=>r.replaceAll('、',', ')),engine)
+        if (preferNatural(original,direct)) return checkedNative(direct.replace(/\[[\d\s、,–-]+\]/g, r=>r.replaceAll('、',', ')))
       }
       const result = await engine.translate(useTerms ? localInput(input) : input)
-      if (ids(input) === ids(result) && (!useTerms || !clipped(input,result))) return guardRoles(original,finish(restore(result)),engine)
+      if (ids(input) === ids(result) && (!useTerms || !clipped(input,result))) return checkedNative(finish(restore(result)))
       if (!local) throw Error('精译中的公式或引用标记不完整，请缩小选区，或使用本机翻译。')
       // Recover on smaller units first. Only fall back to disconnected
       // phrases if no intact sentence or clause can be recovered.
@@ -809,6 +957,64 @@ function parts(text, limit = 650, local = true, source = 'en', target = 'zh', te
   }))
 }
 
+// Keep grammatical relations separate from the numeric inventory. Seeing
+// both values somewhere in a sentence is not evidence that they agree.
+function relationRisks(source,result) {
+  const flags=[]
+  const s=source.normalize('NFKC'),zh=result.normalize('NFKC')
+  const simple=!/[.!?]\s+[A-Z]/.test(s)
+  if (simple && /\b(?:no evidence (?:that|of|for)|(?:did|do|does) not (?:find|observe) (?:any )?(?:evidence|support))\b/i.test(s) &&
+      !/证据|依据|迹象|未见|未发现|未能|尚未|没有发现|(?:无法|不能|不足以|未)(?:证实|证明|支持|断定)/.test(zh)) flags.push('缺乏证据与证明不存在的区别')
+  if (simple && /\b(?:was|were|is|are) not (?:statistically )?significant\b|\bno (?:statistically )?significant (?:differences?|effects?|association|change|impact)\b/i.test(s) &&
+      !/显著|统计(?:学)?意义/.test(zh)) flags.push('统计显著性')
+  if (simple && /\b(?:cannot|could not|can['’]t|couldn['’]t|can not) (?:entirely |completely |yet )?rule out\b/i.test(s) &&
+      /(?:可以|能够|足以|完全|已经|已)排除/.test(zh) && !/不|未|无法|难以|没/.test(zh)) flags.push('能否排除')
+  if (simple && /\b(?:none of|neither of)\b/i.test(s) &&
+      /并非所有|并非都|不全是|不一定都|不是所有/.test(zh)) flags.push('全称否定与部分否定')
+  if (simple && /\b(?:correlat\w*|associat\w*)\b/i.test(s) && !/\b(?:caus\w*|lead\w* to|result\w* in|contribut\w* to|due to|induc\w*|attribut\w*|because)\b/i.test(s) &&
+      /(?:导致|造成|引起)了/.test(zh) && !/相关|关联/.test(zh)) flags.push('相关性与因果关系')
+
+  // Check an explicit bound only where its value occurs once. A second
+  // occurrence may refer to another group with a different threshold.
+  const bounds=/\b(at least|(?:no|not) (?:lower|less|fewer) than|at most|(?:no|not) (?:higher|more|greater) than|(?:more|greater|higher|fewer|less|lower) than) (\d+(?:\.\d+)?%?)(?!\d|%|\.\d)/gi
+  for (const [,op,n] of s.matchAll(bounds)) {
+    const number=n.replace('.','\\.')
+    if (zh.match(new RegExp('(?<![\\d.])'+number+'(?!\\d|%|\\.\\d)','g'))?.length!==1) continue
+    const m=zh.match(new RegExp('(不低于|不小于|不少于|至少|最少|不高于|不大于|不超过|不多于|最多|至多|低于|少于|小于|超过|高于|大于|[≥≤<>])\\s*'+number+'(?!\\d|%|\\.\\d)'))
+    if (!m) continue
+    const higher=/^(?:at least|(?:no|not) (?:lower|less|fewer)|more|greater|higher)/i.test(op)
+    if (higher!==/^(?:不低于|不小于|不少于|至少|最少|超过|高于|大于|[≥>])$/.test(m[1])) {
+      flags.push('上下限方向')
+      break
+    }
+  }
+  if (/\bpercentage points?\b/i.test(s) && !/百分点|\bpp\b/i.test(zh)) flags.push('百分比与百分点')
+
+
+  // Require distinct values and an explicit, local conflict. A correct
+  // translation can change the order of clauses or omit “respectively”.
+  for (const [,a,b] of s.matchAll(/\bfrom (\d+(?:\.\d+)?%?) to (\d+(?:\.\d+)?%?)(?=$|[^\d%])/gi)) {
+    if (a===b || s.match(/\bfrom [\d.]+%? to [\d.]+%?/gi).length>1) continue
+    const reversed=new RegExp('(?:从|由)\\s*'+b.replace('.','\\.')+'\\s*(?:升|增|增长|上升|增加|提高|提升|降低|降|下降|减少|减|变|变化|变动|调整)?(?:到|至|为)\\s*'+a.replace('.','\\.')+'(?![\\d.%])')
+    if (reversed.test(zh)) flags.push('起始值与最终值')
+  }
+  for (const [,direction,prep,number] of s.matchAll(/\b(increas\w*|decreas\w*|reduc\w*|rais\w*|rose|fell|drop\w*|declin\w*|grew|improv\w*) (?:\w+ )?(by|to) (\d+(?:\.\d+)?)%/gi)) {
+    if (zh.match(new RegExp('(?<![\\d.])'+number.replace('.','\\.')+'\\s*%','g'))?.length!==1) continue
+    const level=prep.toLowerCase()==='to'
+    const wrong=level?'了|幅度为|幅为':'到|至|为'
+    const magnitude='\\s*'+number.replace('.','\\.')+'\\s*%'
+    const down=/^(?:decreas|reduc|fell|drop|declin)/i.test(direction)
+    const up='增长|上升|增加|提高|提升|升高|升|增', lower='减少|下降|降低|缩减|下跌|降|减'
+    const verb=down?lower:up, opposite=down?up:lower
+    if (new RegExp('(?:'+verb+')(?:'+wrong+')'+magnitude+'|(?:'+opposite+')(?:至|到|为|了)?'+magnitude).test(zh)) {
+      flags.push('变化幅度与最终值')
+      break
+    }
+  }
+  return flags
+}
+
+
 // Conservative signals for manual review, never rewrite numbers or polarity.
 function review(source, result, from = 'en', to = 'zh') {
   const flags = []
@@ -820,6 +1026,9 @@ function review(source, result, from = 'en', to = 'zh') {
       (_,m)=>String(months.indexOf(m.slice(0,3))+1))
     .replace(ordinalFraction,'1/$1 of ').replace(/(\d+)\s*分之\s*[一1]/g,'1/$1')
     .replace(/[–—−]/g,'-').replace(/(?<=[\d%])-(?=\d)/g,' ')
+    .replace(/\b(top|bottom|rank|level|phase|type|stage|version|step|case|group|part|figure|table)-(?=\d+\b)/gi,'$1 ')
+    .replace(/(?<![零一二三四五六七八九十百千万两])([一二三四五六七八九两])(?=维)/g,
+      (s,n)=>/\b\d[- ]?dimensional\b|\b\dD\b/i.test(source) ? String(n==='两'?2:'零一二三四五六七八九'.indexOf(n)) : s)
     .replace(/(\d+(?:\.\d+)?)([KMB])(?=\s+(?:users?|downloads?|records?|samples?|devices?|requests?|visits?|accounts?|entries|participants?|websites?|events?|MAU|DAU|IPs?|packets?|addresses|installations?)\b)/g,
       (_,n,u)=>String(Number(n+'e'+({K:3,M:6,B:9})[u])))
     .replace(/(?<=\d),(?=\d{3}(?!\d))/g,'')
@@ -846,6 +1055,9 @@ function review(source, result, from = 'en', to = 'zh') {
   if (missing || extra) flags.push('数字或百分比')
   if (measurements(source)!==measurements(result)) flags.push('数值与单位')
   if (from !== 'en' || !to.startsWith('zh')) return flags
+  flags.push(...relationRisks(source,result))
+  if (/\bbetween\s+and\b|\[\d+\s*,\s*(?:App|Sec|Fig|Eq|Ch|pp?)\.\s*$/i.test(source) ||
+      /\b(?:function|maps|problem|vector|set|formula|space)\b/i.test(source) && /,\s*[,)]/.test(source)) flags.push('原文可能缺失的词或符号')
   if (/\bunsafe (?:policies|policy|block|function|impl|trait)\b/i.test(source) && !/\bunsafe\b/i.test(result)) flags.push('unsafe 的具体含义')
   if (/\b(?:cannot|not|none)\b.*\bprotect\b.+\b(?:from|against)\b/i.test(source) && !/抵御|免受|防止|防范|防御.+(?:对|针对)/.test(result)) flags.push('保护对象与威胁的关系')
   if (/\b(?:supply|provide)\s+\d+(?:\.\d+)?% of\b/i.test(source) && !/\d+(?:\.\d+)?%\s*的?(?:受影响|目标|设备|用户|样本|参与)/.test(result)) flags.push('百分比对应的对象')
@@ -858,8 +1070,8 @@ function review(source, result, from = 'en', to = 'zh') {
   if (/\bnot (?:all|every)\b/i.test(source) && /(?:都不|全不|均未|均不)/.test(result) && !/并非|不全|不都|未必|不是每/.test(result)) flags.push('部分与全部的区别')
   if (/\b(?:did not|do not|never|failed to) (?:find|observe|show|detect|identify|see)\b.*\b(?:suggest\w*|indicat\w*|show\w*)\b/i.test(source) &&
       /(?:未|没)[^。]{1,45}[，,](?:这)?(?:表明|说明|意味着|显示)(?!不|未|没|并不)/.test(result)) flags.push('否定的适用范围')
-  if (/\bonly\b.{1,55}\bare (?:classified|marked|identified|selected|treated|included|detected)\b/i.test(source) &&
-      /仅通过|只有通过/.test(result)) flags.push('仅限的对象')
+  if (/\bonly (?!if\b|by\b|when\b|through\b)[^.,;!?]{1,84}\b(?:are|is|was|were) (?:classified|marked|identified|selected|treated|included|detected|counted|tested|considered|allowed|retained)\b/i.test(source) &&
+      /(?:只|仅|只有|仅仅)通过|仅(?:仅)?使用[^。]{0,24}就/.test(result)) flags.push('仅限的对象')
   if (/\bpasskeys?\b/i.test(source) && !/通行密钥|passkey/i.test(result)) flags.push('通行密钥与密码')
   if (/\b(?:gaps?|barriers?|challenges?|obstacles?|difficulties) (?:remain |persist )?(?:to|in) \w+/i.test(source) && /(?:缺口|障碍|困难|挑战)[，,]\s*以(?:便|防|阻|实|达)/.test(result)) flags.push('目的与困难的关系')
   if (/\boutside\b/i.test(source) && /不在[^。；]*之外/.test(result)) flags.push('适用范围')
